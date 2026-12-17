@@ -98,6 +98,19 @@ jobs:
       - name: checkout
         uses: actions/checkout@v6
 
+      # Give the build a higher release than the released packages of the same
+      # version, and a higher one with every run. With an equal version opkg may
+      # take the package from the feed instead of the file it was told to install.
+      - name: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          for makefile in nikki/Makefile luci-app-nikki/Makefile; do
+            release=$(sed -n 's/^PKG_RELEASE:=\([0-9]\+\)$/\1/p' "$makefile")
+            sed -i -e '/^PKG_RELEASE:=/d' -e "/^PKG_VERSION:=/a PKG_RELEASE:=$((${release:-1} + RUN_NUMBER))" "$makefile"
+            grep -H '^PKG_\(VERSION\|RELEASE\):=' "$makefile"
+          done
+
       - name: build
         uses: openwrt/gh-action-sdk@main
         env:
