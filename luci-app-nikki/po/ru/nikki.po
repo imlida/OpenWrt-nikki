@@ -41,6 +41,10 @@ msgstr "Контроль доступа"
 msgid "Adaptive Replacement Cache (ARC)"
 msgstr "Адаптивный кэш замещения (ARC)"
 
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:245
+msgid "Add it to the AI client as a streamable HTTP MCP server with the header \"Authorization: Bearer &lt;token&gt;\"."
+msgstr "Добавьте его в ИИ-клиент как MCP-сервер типа Streamable HTTP с заголовком \"Authorization: Bearer &lt;токен&gt;\"."
+
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:147
 msgid "Address Space Size Hard Limit"
 msgstr "Жёсткий лимит адресного пространства"
@@ -62,6 +66,10 @@ msgstr "Разрешить LAN"
 msgid "Allow Mode"
 msgstr "Режим разрешения"
 
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:213
+msgid "Allow Reading Secrets"
+msgstr "Разрешить чтение секретов"
+
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:94
 #: applications/luci-app-nikki/root/usr/share/luci/menu.d/luci-app-nikki.json:13
 msgid "App Config"
@@ -82,6 +90,10 @@ msgstr "Добавить правило"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:461
 msgid "Append Rule Provider"
 msgstr "Добавить список правил"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:225
+msgid "Bearer token required by the HTTP endpoint. Anyone with it can change the configuration of Nikki, so keep it secret."
+msgstr "Bearer-токен для доступа к HTTP-адресу. Любой, у кого он есть, может изменить настройки Nikki, поэтому храните его в секрете."
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:517
 msgid "Behavior"
@@ -136,6 +148,10 @@ msgstr "Очистить журнал"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/proxy.js:187
 msgid "Commonly Used Port"
 msgstr "Часто используемые порты"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:217
+msgid "Confirmation Timeout"
+msgstr "Тайм-аут подтверждения"
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/log.js:87
 msgid "Core Log"
@@ -326,6 +342,7 @@ msgid "Editor"
 msgstr "Редактор"
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:96
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:205
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:67
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:73
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:79
@@ -365,6 +382,10 @@ msgstr "Редактор"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/proxy.js:130
 msgid "Enable"
 msgstr "Включить"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:244
+msgid "Endpoint"
+msgstr "Адрес"
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:173
 msgid "Environment Variable Config"
@@ -447,6 +468,10 @@ msgstr "Основные настройки"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/log.js:124
 msgid "Generate & Download"
 msgstr "Сформировать и скачать"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:236
+msgid "Generate Token"
+msgstr "Сгенерировать токен"
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:584
 msgid "GeoData Loader"
@@ -560,6 +585,14 @@ msgstr "LAN-прокси"
 msgid "Least Recently Used (LRU)"
 msgstr "Наименее недавно использованный (LRU)"
 
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:203
+msgid "Let AI assistants view and change the configuration of Nikki through the Model Context Protocol (MCP)."
+msgstr "Позволяет ИИ-ассистентам просматривать и изменять настройки Nikki через Model Context Protocol (MCP)."
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:214
+msgid "Let the assistant read subscription URLs, passwords and the credentials in profiles. When disabled they are hidden from it, but it can still replace them."
+msgstr "Позволяет ассистенту читать URL подписок, пароли и учётные данные в профилях. Если отключено, они скрыты от него, но он по-прежнему может их заменять."
+
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/profile.js:91
 msgid "Local"
 msgstr "Локально"
@@ -576,6 +609,10 @@ msgstr "Настройки журнала"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:29
 msgid "Log Level"
 msgstr "Уровень журнала"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:203
+msgid "MCP Config"
+msgstr "Настройки MCP"
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/mixin.js:205
 msgid "MTU"
@@ -662,6 +699,10 @@ msgstr "Жесткий лимит количества процессов"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:137
 msgid "Number of Processes Soft Limit"
 msgstr "Мягкий лимит количества процессов"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:210
+msgid "Only allow viewing the status, configuration, files and logs; nothing can be changed."
+msgstr "Разрешить только просмотр состояния, настроек, файлов и журналов; изменить ничего нельзя."
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:89
 msgid "Open Dashboard"
@@ -767,6 +808,10 @@ msgstr "Провайдер прокси:"
 msgid "RLIMIT Config"
 msgstr "Настройки RLIMIT"
 
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:209
+msgid "Read Only"
+msgstr "Только чтение"
+
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/proxy.js:39
 msgid "Redirect Mode"
 msgstr "Режим перенаправления"
@@ -864,6 +909,14 @@ msgstr "Cron-выражение"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/log.js:114
 msgid "Scroll To Bottom"
 msgstr "Прокрутить вниз"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:218
+msgid "Seconds the assistant has to confirm the changes it applied before they are rolled back automatically, so that a broken change cannot lock you out. 0 turns the rollback off."
+msgstr "Время в секундах, за которое ассистент должен подтвердить применённые изменения, иначе они будут автоматически отменены, чтобы ошибочное изменение не лишило вас доступа. 0 отключает откат."
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:206
+msgid "Serve MCP over HTTP at the endpoint below. MCP over SSH (/usr/bin/nikki-mcp) works without it."
+msgstr "Предоставлять MCP по HTTP по адресу ниже. MCP через SSH (/usr/bin/nikki-mcp) работает и без этого."
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:200
 msgid "Skip System IPv6 Check"
@@ -975,6 +1028,14 @@ msgstr "Тайм-аут TUN"
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:122
 msgid "Test Profile"
 msgstr "Проверить профиль"
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:229
+msgid "The token must have at least 16 characters."
+msgstr "Токен должен содержать не менее 16 символов."
+
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:224
+msgid "Token"
+msgstr "Токен"
 
 #: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/profile.js:47
 msgid "Total"

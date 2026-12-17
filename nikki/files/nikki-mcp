@@ -1,0 +1,29 @@
+#!/usr/bin/ucode
+
+'use strict';
+
+// MCP (Model Context Protocol) server of Nikki.
+// - stdio: run it directly, e.g. `ssh root@openwrt /usr/bin/nikki-mcp`
+// - HTTP: served by uhttpd as /cgi-bin/nikki-mcp when enabled in LuCI
+
+import { serve_stdio, serve_cgi, rollback } from '/etc/nikki/ucode/mcp/server.uc';
+
+// the web server comes first: a request must never reach the branches below
+if (getenv('GATEWAY_INTERFACE')) {
+	serve_cgi();
+} else if (ARGV[0] == '--rollback' && match(ARGV[1] ?? '', /^[0-9a-f]+$/)) {
+	// started by the server itself to undo unconfirmed changes
+	rollback(ARGV[1], ARGV[2] == 'timeout' ? 'timeout' : 'requested');
+} else if (index(ARGV, '-h') >= 0 || index(ARGV, '--help') >= 0) {
+	warn(
+		'Usage: nikki-mcp [--read-only]\n',
+		'\n',
+		'MCP server of Nikki speaking JSON-RPC over stdin/stdout.\n',
+		'Use it from an MCP client through SSH, e.g. the command "ssh" with the arguments\n',
+		'["root@192.168.1.1", "/usr/bin/nikki-mcp"].\n',
+		'\n',
+		'  --read-only  only provide tools that do not change anything\n'
+	);
+} else {
+	serve_stdio({ read_only: index(ARGV, '--read-only') >= 0 });
+}

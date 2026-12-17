@@ -10,6 +10,7 @@ PROG="/usr/bin/mihomo"
 
 extra_command 'update_subscription' 'Update subscription by section id'
 extra_command 'clear_logs' 'Clear logs if size exceeds the limit'
+extra_command 'check_profile' 'Generate and test the profile without starting'
 
 boot_func() {
 	# prepare files
@@ -40,7 +41,7 @@ start_service() {
 	# check if enabled
 	local enabled
 	config_get_bool enabled "config" "enabled" 0
-	if [ "$enabled" = 0 ]; then
+	if [ "$enabled" = 0 ] && [ -z "$CHECK_PROFILE" ]; then
 		log "App" "Disabled."
 		log "App" "Exit."
 		return
@@ -137,7 +138,14 @@ start_service() {
 		config_get subscription_prefer "$subscription_section" "prefer" "remote"
 		log "Profile" "Use subscription: $subscription_section."
 		local subscription_file; subscription_file="$SUBSCRIPTIONS_DIR/$subscription_section.yaml"
-		if [ "$subscription_prefer" = "remote" ] || [ ! -f "$subscription_file" ]; then
+		if [ -n "$CHECK_PROFILE" ]; then
+			# a check downloads nothing
+			if [ ! -f "$subscription_file" ]; then
+				log "Profile" "Subscription file not found, it will be downloaded on start."
+				CHECK_PROFILE="skipped"
+				return
+			fi
+		elif [ "$subscription_prefer" = "remote" ] || [ ! -f "$subscription_file" ]; then
 			update_subscription "$subscription_section"
 		fi
 		if [ ! -f "$subscription_file" ]; then
@@ -233,8 +241,12 @@ start_service() {
 		log "Profile" "Check passed."
 	fi
 	# test profile
-	if [ "$test_profile" = 1 ]; then
+	if [ "$test_profile" = 1 ] || [ -n "$CHECK_PROFILE" ]; then
 		log "Profile" "Testing..."
+		local test_log; test_log="$CORE_LOG_PATH"
+		if [ -n "$CHECK_PROFILE" ]; then
+			test_log="$RUN_PROFILE_PATH.log"
+		fi
 		if env \
 			GOMAXPROCS="$env_go_max_procs" \
 			GOMEMLIMIT="$env_go_mem_limit" \
@@ -243,7 +255,7 @@ start_service() {
 			QUIC_GO_DISABLE_GSO="$env_disable_quic_go_gso" \
 			QUIC_GO_DISABLE_ECN="$env_disable_quic_go_ecn" \
 			SKIP_SYSTEM_IPV6_CHECK="$env_skip_system_ipv6_check" \
-			$PROG -d "$RUN_DIR" -t >> "$CORE_LOG_PATH" 2>&1; then
+			$PROG -d "$RUN_DIR" -f "$RUN_PROFILE_PATH" -t >> "$test_log" 2>&1; then
 			log "Profile" "Test passed."
 		else
 			log "Profile" "Test failed."
@@ -251,6 +263,11 @@ start_service() {
 			log "App" "Exit."
 			return
 		fi
+	fi
+	# a check ends here
+	if [ -n "$CHECK_PROFILE" ]; then
+		CHECK_PROFILE="passed"
+		return
 	fi
 	# start core
 	log "Core" "Start."
@@ -544,6 +561,40 @@ clear_logs() {
 		echo -n > "$CORE_LOG_PATH"
 		log "Log" "Core log is cleared due to scheduled clear and exceeding size limits."
 	fi
+}
+
+# Generate the profile like a start does and test it with the core, without starting, stopping or downloading anything.
+# Prints what it did and returns 0 if the profile passed, 1 if it failed and 2 if it cannot be checked yet.
+check_profile() {
+	# checked by start_service
+	CHECK_PROFILE="failed"
+	# the profile of the running core stays as it is
+	RUN_PROFILE_PATH="$TEMP_DIR/check.$$.yaml"
+	# report to the caller instead of the app log
+	log() {
+		case "$2" in
+			"Enabled."|"Start."|"Exit."|"Please check the core log to find out the problem.")
+			;;
+			*)
+				echo "[$1] $2"
+			;;
+		esac
+	}
+	start_service
+	# what the core said about the profile
+	cat "$RUN_PROFILE_PATH.log" 2> /dev/null
+	rm -f "$RUN_PROFILE_PATH" "$RUN_PROFILE_PATH.log"
+	case "$CHECK_PROFILE" in
+		passed)
+			return 0
+		;;
+		skipped)
+			return 2
+		;;
+		*)
+			return 1
+		;;
+	esac
 }
 
 update_subscription() {

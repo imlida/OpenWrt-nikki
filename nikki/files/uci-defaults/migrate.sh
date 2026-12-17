@@ -229,6 +229,19 @@ log_scheduled_clear_size_limit_unit=$(uci -q get nikki.log.scheduled_clear_size_
 
 config_clear_at_stop=$(uci -q get nikki.log.clear_at_stop); [ -z "$config_clear_at_stop" ] && uci set nikki.log.clear_at_stop=1
 
+# since v1.28.0
+
+section_mcp=$(uci -q get nikki.mcp); [ -z "$section_mcp" ] && {
+	uci set nikki.mcp=mcp
+	uci set nikki.mcp.enabled=0
+	uci set nikki.mcp.read_only=0
+}
+
+mcp_allow_secrets=$(uci -q get nikki.mcp.allow_secrets); [ -z "$mcp_allow_secrets" ] && uci set nikki.mcp.allow_secrets=0
+mcp_confirm_timeout=$(uci -q get nikki.mcp.confirm_timeout); [ -z "$mcp_confirm_timeout" ] && uci set nikki.mcp.confirm_timeout=180
+
+mcp_token=$(uci -q get nikki.mcp.token); [ -z "$mcp_token" ] && uci set nikki.mcp.token="$(tr -d '-' < /proc/sys/kernel/random/uuid)$(tr -d '-' < /proc/sys/kernel/random/uuid)"
+
 # commit
 uci commit nikki
 

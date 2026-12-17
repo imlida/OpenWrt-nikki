@@ -1,0 +1,31 @@
+name: check-mcp-schema
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'nikki/files/**'
+      - 'luci-app-nikki/htdocs/luci-static/resources/view/nikki/**'
+      - '.github/scripts/check-mcp-schema.py'
+      - '.github/workflows/check-mcp-schema.yml'
+  pull_request:
+    paths:
+      - 'nikki/files/**'
+      - 'luci-app-nikki/htdocs/luci-static/resources/view/nikki/**'
+      - '.github/scripts/check-mcp-schema.py'
+      - '.github/workflows/check-mcp-schema.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v6
+
+      - name: check
+        run: python3 .github/scripts/check-mcp-schema.py

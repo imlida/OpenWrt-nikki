@@ -200,6 +200,53 @@ return view.extend({
         o = s.taboption('environment_variable', form.Flag, 'env_skip_system_ipv6_check', _('Skip System IPv6 Check'));
         o.rmempty = false;
 
+        s = m.section(form.NamedSection, 'mcp', 'mcp', _('MCP Config'), _('Let AI assistants view and change the configuration of Nikki through the Model Context Protocol (MCP).'));
+
+        o = s.option(form.Flag, 'enabled', _('Enable'));
+        o.description = _('Serve MCP over HTTP at the endpoint below. MCP over SSH (/usr/bin/nikki-mcp) works without it.');
+        o.rmempty = false;
+
+        o = s.option(form.Flag, 'read_only', _('Read Only'));
+        o.description = _('Only allow viewing the status, configuration, files and logs; nothing can be changed.');
+        o.rmempty = false;
+
+        o = s.option(form.Flag, 'allow_secrets', _('Allow Reading Secrets'));
+        o.description = _('Let the assistant read subscription URLs, passwords and the credentials in profiles. When disabled they are hidden from it, but it can still replace them.');
+        o.rmempty = false;
+
+        o = s.option(form.Value, 'confirm_timeout', _('Confirmation Timeout'));
+        o.description = _('Seconds the assistant has to confirm the changes it applied before they are rolled back automatically, so that a broken change cannot lock you out. 0 turns the rollback off.');
+        o.datatype = 'or("0", and(uinteger, min(30)))';
+        o.placeholder = '180';
+        o.retain = true;
+        o.depends('read_only', '0');
+
+        o = s.option(form.Value, 'token', _('Token'));
+        o.description = _('Bearer token required by the HTTP endpoint. Anyone with it can change the configuration of Nikki, so keep it secret.');
+        o.password = true;
+        o.validate = function (section_id, value) {
+            if (value && value.length < 16) {
+                return _('The token must have at least 16 characters.');
+            }
+            return true;
+        };
+
+        o = s.option(form.Button, '_generate_token');
+        o.inputstyle = 'action';
+        o.inputtitle = _('Generate Token');
+        o.onclick = function (ev, section_id) {
+            const bytes = new Uint8Array(32);
+            crypto.getRandomValues(bytes);
+            const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+            m.lookupOption('token', section_id)[0].getUIElement(section_id).setValue(token);
+        };
+
+        o = s.option(form.DummyValue, '_endpoint', _('Endpoint'));
+        o.description = _('Add it to the AI client as a streamable HTTP MCP server with the header "Authorization: Bearer &lt;token&gt;".');
+        o.cfgvalue = function () {
+            return E('code', {}, `${window.location.protocol}//${window.location.host}/cgi-bin/nikki-mcp`);
+        };
+
         return m.render();
     }
 });
