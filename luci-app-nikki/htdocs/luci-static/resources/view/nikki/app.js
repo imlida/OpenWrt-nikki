@@ -230,15 +230,24 @@ return view.extend({
             }
             return true;
         };
-
-        o = s.option(form.Button, '_generate_token');
-        o.inputstyle = 'action';
-        o.inputtitle = _('Generate Token');
-        o.onclick = function (ev, section_id) {
-            const bytes = new Uint8Array(32);
-            crypto.getRandomValues(bytes);
-            const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-            m.lookupOption('token', section_id)[0].getUIElement(section_id).setValue(token);
+        // the button that generates a token sits right of the text box
+        o.renderWidget = function (section_id, option_index, cfgvalue) {
+            const node = form.Value.prototype.renderWidget.apply(this, arguments);
+            const readonly = (this.readonly != null) ? this.readonly : this.map.readonly;
+            const button = E('button', {
+                type: 'button',
+                class: 'cbi-button cbi-button-action',
+                disabled: readonly ? '' : null,
+                click: () => {
+                    const bytes = new Uint8Array(32);
+                    crypto.getRandomValues(bytes);
+                    const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+                    this.getUIElement(section_id).setValue(token);
+                    this.triggerValidation(section_id);
+                }
+            }, _('Generate Token'));
+            (node.querySelector('.control-group') || node).appendChild(button);
+            return node;
         };
 
         o = s.option(form.DummyValue, '_endpoint', _('Endpoint'));

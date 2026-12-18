@@ -41,7 +41,7 @@ msgstr "访问控制"
 msgid "Adaptive Replacement Cache (ARC)"
 msgstr "自适应替换缓存（ARC）"
 
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:245
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:254
 msgid "Add it to the AI client as a streamable HTTP MCP server with the header \"Authorization: Bearer &lt;token&gt;\"."
 msgstr "在 AI 客户端中将其添加为 Streamable HTTP 类型的 MCP 服务器，并设置请求头 \"Authorization: Bearer &lt;令牌&gt;\"。"
 
@@ -383,7 +383,7 @@ msgstr "编辑器"
 msgid "Enable"
 msgstr "启用"
 
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:244
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:253
 msgid "Endpoint"
 msgstr "端点"
 
@@ -469,7 +469,7 @@ msgstr "全局配置"
 msgid "Generate & Download"
 msgstr "生成并下载"
 
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:236
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:248
 msgid "Generate Token"
 msgstr "生成令牌"
 
