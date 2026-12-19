@@ -20,6 +20,7 @@ Transparent Proxy with Mihomo on OpenWrt.
 - Profile Editor
 - Scheduled Restart
 - Scheduled Subscription Update
+- Dashboard Included (zashboard), No Download Needed
 - MCP Server for AI Assistants
 
 ## Install & Update
@@ -148,16 +149,30 @@ Changes are saved to `/etc/config/nikki` at once and applied when the assistant 
 ## How does it work
 
 1. Update the subscription in use if needed, and mix the options of LuCI into the profile.
-2. Test the profile with mihomo when `Test Profile` is enabled. On a reload or restart, a profile that cannot be generated or fails the test is not used: the running core is left as it was.
-3. Run mihomo.
-4. Set the scheduled jobs: restart, subscription update and log clean-up.
-5. Set ip rule/route.
-6. Generate nftables and apply it.
-7. Watch the core: procd restarts a core that crashes, but gives up when it keeps crashing. The transparent proxy is removed then, so that the network keeps working without it.
+2. Download the GeoIP, GeoSite and ASN databases that the profile needs and that are missing or damaged, see [Geodata](#geodata).
+3. Test the profile with mihomo when `Test Profile` is enabled. On a reload or restart, a profile that cannot be generated or fails the test is not used: the running core is left as it was.
+4. Put the dashboard of the package in place if mihomo has none, see [Dashboard](#dashboard), and run mihomo.
+5. Set the scheduled jobs: restart, subscription update and log clean-up.
+6. Set ip rule/route.
+7. Generate nftables and apply it.
+8. Watch the core: procd restarts a core that crashes, but gives up when it keeps crashing. The transparent proxy is removed then, so that the network keeps working without it.
 
 Note that the steps above may change base on config.
 
-`Scheduled Clear` of the logs keeps the newest half of a log that is larger than the limit. The `Debug Log` only reads: it neither starts nor stops the service, and it masks credentials, subscription addresses and the addresses of LAN clients.
+### Geodata
+
+Mihomo downloads a database that it lacks while it reads the profile: from GitHub only, for up to 90 seconds per file, and straight into the final file. Where GitHub is slow or blocked, the start hangs and then fails, and the part of the file that arrived makes the next start fail as well. So Nikki looks after the databases before it runs mihomo:
+
+- It finds out which databases the profile makes mihomo load (rules, DNS and sniffer options), and checks that their files are complete.
+- A database that is missing or damaged is downloaded. The default source is tried on the mirrors of jsDelivr first and on GitHub last; a source that does not answer or is slow is given up after some seconds, and only when no source is fast, a slow one is used. A source that you set in `Mixin Config` > `GeoX Config` is used as it is.
+- A download only takes the place of the file once it is complete and is a database.
+- If a database cannot be downloaded, the start fails at once and the log tells why and what to do: check the network, set another address, or upload the file. A start at boot keeps trying for up to two minutes, as the network may not be up yet.
+
+### Dashboard
+
+The package ships the [zashboard](https://github.com/Zephyruso/zashboard) dashboard in `/usr/share/nikki/ui`, so `Open Dashboard` does not depend on a download from GitHub. It is linked into the `UI Path` of mihomo when there is no dashboard: by a start, unless `UI Url` names another dashboard that mihomo is to download itself, and by `Open Dashboard` in any case. A dashboard that mihomo downloaded, for example with `Update Dashboard`, takes the place of the links and is kept.
+
+`Scheduled Clear` of the logs keeps the newest half of a log that is larger than the limit. The `Debug Log` only reads: it neither starts nor stops the service, and it masks credentials, subscription addresses and the addresses of LAN clients. It also lists the geodata that the profile needs, with the state of the files and where they come from.
 
 ## Compilation
 
@@ -171,11 +186,11 @@ echo "src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main" >>
 make package/luci-app-nikki/compile
 ```
 
-The package files will be found under `bin/packages/your_architecture/nikki`.
+The package files will be found under `bin/packages/your_architecture/nikki`. The build of `nikki` downloads the dashboard that the package ships from the releases of zashboard, see `DASHBOARD_VERSION` in `nikki/Makefile`.
 
 ## Tests
 
-`.github/tests/openwrt.sh` tests the service, the LuCI backend and the MCP server on an OpenWrt router: the profiles and firewall rules that the options give, start, reload, restart and failures, subscriptions, access control and the rollback. It replaces the configuration of Nikki while it runs; afterwards it restores the configuration and starts the service again if it was running. `.github/tests/docker.sh` runs it in a new container, as the `test` workflow does:
+`.github/tests/openwrt.sh` tests the service, the LuCI backend and the MCP server on an OpenWrt router: the profiles and firewall rules that the options give, start, reload, restart and failures, geodata, the dashboard, subscriptions, access control and the rollback. It serves the geodata and the dashboard update that it tests with itself, so none of this needs the internet. It replaces the configuration of Nikki while it runs; afterwards it restores the configuration and starts the service again if it was running. `.github/tests/docker.sh` runs it in a new container, as the `test` workflow does:
 
 ```shell
 sh .github/tests/docker.sh openwrt/rootfs:x86-64-24.10.8
