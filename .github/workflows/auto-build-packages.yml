@@ -1,0 +1,157 @@
+name: auto-build-packages
+
+# Builds the packages whenever they change. To keep this quick, only the
+# architectures and branches below are built; build-packages builds them all.
+env:
+  DEFAULT_ARCH: x86_64 aarch64_generic aarch64_cortex-a53 mipsel_24kc
+  DEFAULT_BRANCH: openwrt-24.10 openwrt-25.12
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: architectures separated by spaces, e.g. "x86_64 aarch64_cortex-a53" (empty for the default ones)
+        type: string
+      branch:
+        description: OpenWrt branches separated by spaces, e.g. "openwrt-24.10 SNAPSHOT" (empty for the default ones)
+        type: string
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'luci-app-nikki/**'
+      - 'mihomo-alpha/**'
+      - 'mihomo-meta/**'
+      - 'nikki/**'
+      - '.github/workflows/auto-build-packages.yml'
+  pull_request:
+    paths:
+      - 'luci-app-nikki/**'
+      - 'mihomo-alpha/**'
+      - 'mihomo-meta/**'
+      - 'nikki/**'
+      - '.github/workflows/auto-build-packages.yml'
+
+permissions:
+  contents: read
+
+# a newer commit replaces the build of an older one, manual builds are left alone
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    # a pull request from a branch of this repository is already built by its push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      arch: ${{ steps.matrix.outputs.arch }}
+      branch: ${{ steps.matrix.outputs.branch }}
+    steps:
+      - name: checkout
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: matrix
+        id: matrix
+        env:
+          ARCH: ${{ inputs.arch }}
+          BRANCH: ${{ inputs.branch }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          output() {
+            local name="$1" item json
+            local -a items
+            IFS=$' ,\t\n' read -r -d '' -a items <<< "$2" || true
+            if [ "${#items[@]}" -eq 0 ]; then
+              IFS=' ' read -r -a items <<< "$3"
+            fi
+            for item in "${items[@]}"; do
+              if [[ ! "$item" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+                echo "::error::invalid $name: $item"
+                exit 1
+              fi
+            done
+            json=$(jq -c -n '$ARGS.positional | unique' --args "${items[@]}")
+            echo "$name=$json" | tee -a "$GITHUB_OUTPUT"
+          }
+          # Only mihomo is built for each architecture, nikki and luci-app-nikki are
+          # built for all of them. When mihomo did not change, one architecture is
+          # enough. Without the commits to compare, as for a new branch, all are built.
+          default_arch="$DEFAULT_ARCH"
+          if [ "$EVENT" != workflow_dispatch ] \
+            && changed=$(git diff --name-only "$BEFORE...$AFTER" -- 2> /dev/null) \
+            && ! grep -q -E '^(mihomo-(alpha|meta)/|\.github/workflows/auto-build-packages\.yml$)' <<< "$changed"; then
+            default_arch="${DEFAULT_ARCH%% *}"
+            echo "::notice::mihomo did not change, only $default_arch is built"
+          fi
+          output arch "$ARCH" "$default_arch"
+          output branch "$BRANCH" "$DEFAULT_BRANCH"
+  build:
+    name: ${{ matrix.arch }}-${{ matrix.branch }} build
+    needs: matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.matrix.outputs.arch) }}
+        branch: ${{ fromJSON(needs.matrix.outputs.branch) }}
+        # the same combinations build-packages leaves out
+        exclude:
+          - arch: mips_4kec
+            branch: openwrt-25.12
+          - arch: mips_4kec
+            branch: SNAPSHOT
+          - arch: riscv64_riscv64
+            branch: openwrt-25.12
+          - arch: riscv64_riscv64
+            branch: SNAPSHOT
+          - arch: riscv64_generic
+            branch: openwrt-24.10
+    steps:
+      - name: checkout
+        uses: actions/checkout@v6
+
+      # Give the build a higher release than the released packages of the same
+      # version, and a higher one with every run. With an equal version opkg may
+      # take the package from the feed instead of the file it was told to install.
+      - name: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          for makefile in nikki/Makefile luci-app-nikki/Makefile; do
+            release=$(sed -n 's/^PKG_RELEASE:=\([0-9]\+\)$/\1/p' "$makefile")
+            sed -i -e '/^PKG_RELEASE:=/d' -e "/^PKG_VERSION:=/a PKG_RELEASE:=$((${release:-1} + RUN_NUMBER))" "$makefile"
+            grep -H '^PKG_\(VERSION\|RELEASE\):=' "$makefile"
+          done
+
+      - name: build
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: ${{ matrix.arch }}-${{ matrix.branch }}
+          FEEDNAME: nikki
+          PACKAGES: mihomo-alpha mihomo-meta nikki luci-app-nikki
+          NO_REFRESH_CHECK: true
+          # nikki.init is not written in the shfmt style
+          NO_SHFMT_CHECK: true
+
+      - name: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: nikki_${{ matrix.arch }}-${{ matrix.branch }}
+          path: bin/packages/${{ matrix.arch }}/nikki
+          if-no-files-found: error
+
+      # the console only says which package failed, the reason is in the logs
+      - name: upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs_${{ matrix.arch }}-${{ matrix.branch }}
+          path: logs
+          if-no-files-found: ignore

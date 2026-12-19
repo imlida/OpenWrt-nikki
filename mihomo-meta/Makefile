@@ -19,15 +19,18 @@ PKG_BUILD_FLAGS:=no-mips16
 
 PKG_BUILD_VERSION:=v1.19.35
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
-PKG_BUILD_TIME:=$(shell date -u -Iseconds)
 
 GO_PKG:=github.com/metacubex/mihomo
 GO_PKG_BUILD_PKG:=github.com/metacubex/mihomo
-GO_PKG_LDFLAGS_X:=$(GO_PKG)/constant.Version=$(PKG_BUILD_VERSION) $(GO_PKG)/constant.BuildTime=$(PKG_BUILD_TIME)
 GO_PKG_TAGS:=with_gvisor
 GO_PKG_INSTALL_BIN_PATH:=/usr/libexec
 
 include $(INCLUDE_DIR)/package.mk
+
+# the build time comes from the sources, so that the same sources build the same binary
+PKG_BUILD_TIME:=$(shell date -u -d "@$(or $(PKG_SOURCE_DATE_EPOCH),$(SOURCE_DATE_EPOCH),0)" -Iseconds)
+GO_PKG_LDFLAGS_X:=$(GO_PKG)/constant.Version=$(PKG_BUILD_VERSION) $(GO_PKG)/constant.BuildTime=$(PKG_BUILD_TIME)
+
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
 
 define Package/mihomo-meta

@@ -1,4 +1,4 @@
-import { readfile, popen } from 'fs';
+import { readfile, writefile, popen, stat, mkdir } from 'fs';
 
 export function shellquote(s) {
 	return `'${replace(s, "'", "'\\''")}'`;
@@ -88,4 +88,64 @@ export function load_profile() {
 		process.close();
 	}
 	return result;
+};
+
+// What the service found out about the profile in use (written on start, see nikki.init).
+export function load_facts() {
+	try {
+		return json(readfile('/var/run/nikki/facts.json')) ?? {};
+	} catch (e) {
+		return {};
+	}
+};
+
+// The version of an installed package, from the database of opkg or apk.
+export function package_version(name) {
+	for (let line in split(readfile(`/usr/lib/opkg/info/${name}.control`) ?? '', '\n')) {
+		if (substr(line, 0, 8) == 'Version:') {
+			return trim(substr(line, 8));
+		}
+	}
+	for (let entry in split(readfile('/lib/apk/db/installed') ?? '', '\n\n')) {
+		let package_name = null;
+		let version = null;
+		for (let line in split(entry, '\n')) {
+			if (substr(line, 0, 2) == 'P:') {
+				package_name = substr(line, 2);
+			} else if (substr(line, 0, 2) == 'V:') {
+				version = substr(line, 2);
+			}
+		}
+		if (package_name == name && version) {
+			return version;
+		}
+	}
+	return null;
+};
+
+// The version of the core. Starting it takes a while on a small router, so the answer is kept
+// until the binary changes.
+export function core_version() {
+	const binary = stat('/usr/bin/mihomo');
+	if (binary == null) {
+		return null;
+	}
+	const stamp = `${binary.inode}:${binary.size}:${binary.mtime}`;
+	const cache = '/var/run/nikki/core_version';
+	const cached = split(readfile(cache) ?? '', '\n');
+	if (cached[0] == stamp && length(cached[1])) {
+		return cached[1];
+	}
+	const process = popen('/usr/bin/mihomo -v 2> /dev/null');
+	const output = process ? (process.read('all') ?? '') : '';
+	if (process) {
+		process.close();
+	}
+	// "Mihomo Meta v1.19.0 linux arm64 with go1.23.0 ..."
+	const version = split(split(output, '\n')[0], ' ')[2];
+	if (length(version)) {
+		mkdir('/var/run/nikki', 0700);
+		writefile(cache, `${stamp}\n${version}\n`);
+	}
+	return version;
 };

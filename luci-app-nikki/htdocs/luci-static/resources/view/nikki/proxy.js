@@ -6,6 +6,34 @@
 'require tools.widgets as widgets';
 'require tools.nikki as nikki';
 
+// ports or port ranges separated by spaces, as the firewall rules take them
+function validatePorts(section_id, value) {
+    if (value == null || value === '') {
+        return true;
+    }
+    for (const item of value.trim().split(/\s+/)) {
+        const m = item.match(/^(0|[1-9][0-9]*)(?:-(0|[1-9][0-9]*))?$/);
+        const start = m ? Number(m[1]) : NaN;
+        const end = (m && m[2] != null) ? Number(m[2]) : start;
+        if (!m || start > 65535 || end > 65535 || start > end) {
+            return _('Expecting ports or port ranges separated by spaces, e.g. "80 443 8000-9000".');
+        }
+    }
+    return true;
+}
+
+// a firewall mark with an optional mask, each decimal or hexadecimal
+function validateFwmark(section_id, value) {
+    if (value == null || value === '') {
+        return true;
+    }
+    const parts = value.split('/');
+    const valid = parts.length <= 2 && parts.every(function (part) {
+        return /^(0x[0-9a-fA-F]{1,8}|0|[1-9][0-9]*)$/.test(part) && Number(part) <= 0xFFFFFFFF;
+    });
+    return valid ? true : _('Expecting a mark or mark/mask, e.g. "0x1" or "0x100/0xff00".');
+}
+
 return view.extend({
     load: function () {
         return Promise.all([
@@ -178,11 +206,13 @@ return view.extend({
 
         o = s.taboption('bypass', form.Value, 'proxy_tcp_dport', _('Destination TCP Port to Proxy'));
         o.rmempty = false;
+        o.validate = validatePorts;
         o.value('0-65535', _('All Port'));
         o.value('21 22 80 110 143 194 443 465 853 993 995 8080 8443', _('Commonly Used Port'));
 
         o = s.taboption('bypass', form.Value, 'proxy_udp_dport', _('Destination UDP Port to Proxy'));
         o.rmempty = false;
+        o.validate = validatePorts;
         o.value('0-65535', _('All Port'));
         o.value('123 443 8443', _('Commonly Used Port'));
 
@@ -190,6 +220,7 @@ return view.extend({
         o.datatype = 'range(0, 63)';
 
         o = s.taboption('bypass', form.DynamicList, 'bypass_fwmark', _('Bypass FWMark'));
+        o.validate = validateFwmark;
 
         s.tab('misc', _('Misc'));
 

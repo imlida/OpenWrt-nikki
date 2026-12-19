@@ -3,6 +3,7 @@
 'require view';
 'require uci';
 'require poll';
+'require ui';
 'require tools.nikki as nikki';
 
 function renderStatus(running) {
@@ -15,6 +16,64 @@ function updateStatus(element, running) {
         element.value = running ? _('Running') : _('Not Running');
     }
     return element;
+}
+
+// what MCP clients that read a JSON file need to connect
+function clientConfig(endpoint, token) {
+    return JSON.stringify({
+        mcpServers: {
+            nikki: {
+                type: 'http',
+                url: endpoint,
+                headers: { Authorization: `Bearer ${token}` }
+            }
+        }
+    }, null, 2);
+}
+
+// navigator.clipboard only exists on pages served over HTTPS
+function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text);
+    }
+    const area = E('textarea', { style: 'position: fixed; opacity: 0;' });
+    // not as the content of E(), which would read it as HTML
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    document.body.removeChild(area);
+    return copied ? Promise.resolve() : Promise.reject(new Error(_('The browser did not allow copying.')));
+}
+
+// Ask the endpoint what a client would ask first; the answer tells whether it works.
+function testEndpoint(endpoint, token) {
+    return fetch(endpoint, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json, text/event-stream',
+            'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'luci-app-nikki', version: '1' } }
+        })
+    }).then(function (response) {
+        return response.json().catch(function () {
+            return null;
+        }).then(function (data) {
+            if (response.ok && data?.result?.serverInfo) {
+                return _('Connected: %s %s, protocol %s.').format(data.result.serverInfo.title ?? data.result.serverInfo.name, data.result.serverInfo.version, data.result.protocolVersion);
+            }
+            const reason = data?.error?.message ?? `HTTP ${response.status}`;
+            return Promise.reject(new Error(response.status === 401
+                ? _('%s Save & Apply the token first if you just changed it.').format(reason)
+                : reason));
+        });
+    });
 }
 
 return view.extend({
@@ -109,7 +168,7 @@ return view.extend({
 
         o = s.option(form.Value, 'start_delay', _('Start Delay'));
         o.datatype = 'uinteger';
-        o.placeholder = _('Start Immidiately');
+        o.placeholder = _('Start Immediately');
 
         o = s.option(form.Flag, 'scheduled_restart', _('Scheduled Restart'));
         o.rmempty = false;
@@ -199,6 +258,108 @@ return view.extend({
 
         o = s.taboption('environment_variable', form.Flag, 'env_skip_system_ipv6_check', _('Skip System IPv6 Check'));
         o.rmempty = false;
+
+        s = m.section(form.NamedSection, 'mcp', 'mcp', _('MCP Config'), _('Let AI assistants view and change the configuration of Nikki through the Model Context Protocol (MCP).'));
+
+        o = s.option(form.Flag, 'enabled', _('Enable'));
+        o.description = _('Serve MCP over HTTP at the endpoint below. MCP over SSH (/usr/bin/nikki-mcp) works without it.');
+        o.rmempty = false;
+
+        o = s.option(form.Flag, 'read_only', _('Read Only'));
+        o.description = _('Only allow viewing the status, configuration, files and logs; nothing can be changed.');
+        o.rmempty = false;
+
+        o = s.option(form.Flag, 'allow_secrets', _('Allow Reading Secrets'));
+        o.description = _('Let the assistant read subscription URLs, passwords and the credentials in profiles. When disabled they are hidden from it, but it can still replace them.');
+        o.rmempty = false;
+
+        o = s.option(form.Value, 'confirm_timeout', _('Confirmation Timeout'));
+        o.description = _('Seconds the assistant has to confirm the changes it applied before they are rolled back automatically, so that a broken change cannot lock you out. 0 turns the rollback off.');
+        o.datatype = 'or("0", and(uinteger, min(30)))';
+        o.placeholder = '180';
+        o.retain = true;
+        o.depends('read_only', '0');
+
+        o = s.option(form.Value, 'token', _('Token'));
+        o.description = _('Bearer token required by the HTTP endpoint. Anyone with it can change the configuration of Nikki, so keep it secret.');
+        o.password = true;
+        o.validate = function (section_id, value) {
+            if (value && value.length < 16) {
+                return _('The token must have at least 16 characters.');
+            }
+            return true;
+        };
+        // the button that generates a token sits right of the text box, beside its control group
+        // rather than in it, so that it does not squeeze the button that reveals the token
+        o.renderWidget = function (section_id, option_index, cfgvalue) {
+            const node = form.Value.prototype.renderWidget.apply(this, arguments);
+            const readonly = (this.readonly != null) ? this.readonly : this.map.readonly;
+            node.style.display = 'flex';
+            node.style.gap = '.2em';
+            node.appendChild(E('button', {
+                type: 'button',
+                class: 'cbi-button cbi-button-action',
+                disabled: readonly ? '' : null,
+                click: () => {
+                    const bytes = new Uint8Array(32);
+                    crypto.getRandomValues(bytes);
+                    const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+                    this.getUIElement(section_id).setValue(token);
+                    this.triggerValidation(section_id);
+                }
+            }, _('Generate Token')));
+            return node;
+        };
+
+        const endpoint = `${window.location.protocol}//${window.location.host}/cgi-bin/nikki-mcp`;
+        const currentToken = function () {
+            return m.lookupOption('token', 'mcp')[0].formvalue('mcp') ?? '';
+        };
+
+        o = s.option(form.DummyValue, '_endpoint', _('Endpoint'));
+        o.description = _('Add it to the AI client as a streamable HTTP MCP server with the header "Authorization: Bearer &lt;token&gt;". It is served by uhttpd, so it is not available when LuCI runs on nginx.');
+        o.cfgvalue = function () {
+            return E('code', {}, endpoint);
+        };
+
+        o = s.option(form.DummyValue, '_client_config', _('Client Config'));
+        o.description = _('For clients that are configured with a JSON file. The copy contains the token, so keep it as secret as the token.');
+        o.cfgvalue = function () {
+            const result = E('span', { style: 'margin-left: .5em;' });
+            const show = function (text, failed) {
+                result.style.color = failed ? 'red' : 'green';
+                result.textContent = text;
+            };
+            return E('div', {}, [
+                // as text: E() parses a string as HTML, where <token> would be an empty tag
+                E('pre', { style: 'margin: 0 0 .5em 0; white-space: pre; overflow-x: auto;' }, document.createTextNode(clientConfig(endpoint, '<token>'))),
+                E('button', {
+                    type: 'button',
+                    class: 'cbi-button cbi-button-action',
+                    click: function () {
+                        return copyText(clientConfig(endpoint, currentToken())).then(function () {
+                            show(_('Copied.'), false);
+                        }, function (e) {
+                            show(e.message, true);
+                        });
+                    }
+                }, _('Copy')),
+                ' ',
+                E('button', {
+                    type: 'button',
+                    class: 'cbi-button cbi-button-neutral',
+                    click: ui.createHandlerFn(this, function () {
+                        show(_('Testing...'), false);
+                        return testEndpoint(endpoint, currentToken()).then(function (text) {
+                            show(text, false);
+                        }, function (e) {
+                            show(e.message, true);
+                        });
+                    })
+                }, _('Test Connection')),
+                result
+            ]);
+        };
 
         return m.render();
     }
