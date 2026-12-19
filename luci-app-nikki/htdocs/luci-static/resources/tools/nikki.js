@@ -52,6 +52,38 @@ const callNikkiAPI = rpc.declare({
     expect: { '': {} }
 });
 
+const callNikkiProxyGroups = rpc.declare({
+    object: 'luci.nikki',
+    method: 'proxy_groups',
+    expect: { groups: [] }
+});
+
+const callNikkiUpdateSubscriptions = rpc.declare({
+    object: 'luci.nikki',
+    method: 'update_subscriptions',
+    expect: { '': {} }
+});
+
+const callNikkiSubscriptionStatus = rpc.declare({
+    object: 'luci.nikki',
+    method: 'subscription_status',
+    expect: { subscriptions: {} }
+});
+
+const callNikkiLogTail = rpc.declare({
+    object: 'luci.nikki',
+    method: 'log_tail',
+    params: ['name', 'offset', 'marker'],
+    expect: { '': {} }
+});
+
+const callNikkiSaveFile = rpc.declare({
+    object: 'luci.nikki',
+    method: 'save_file',
+    params: ['path', 'data', 'append', 'commit'],
+    expect: { '': {} }
+});
+
 const callNikkiGetIdentifiers = rpc.declare({
     object: 'luci.nikki',
     method: 'get_identifiers',
@@ -132,8 +164,59 @@ return baseclass.extend({
         return promise;
     },
 
+    // Replace a file in one step: the content goes to the router in chunks, and YAML files are
+    // only saved when they can be parsed. Rejects with the reason otherwise.
+    saveFile: function (path, data) {
+        data = (data != null) ? String(data) : '';
+
+        const encoder = new TextEncoder();
+        const decoder = new TextDecoder();
+        const chunkSize = 8 * 1024;
+        const bytes = encoder.encode(data);
+
+        const chunks = [];
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+            const end = Math.min(offset + chunkSize, bytes.length);
+            chunks.push(decoder.decode(bytes.slice(offset, end), { stream: end < bytes.length }));
+        }
+        if (chunks.length === 0) {
+            chunks.push('');
+        }
+
+        let promise = Promise.resolve();
+        chunks.forEach(function (chunk, index) {
+            const last = index === chunks.length - 1;
+            promise = promise.then(function () {
+                return callNikkiSaveFile(path, chunk, index > 0, last);
+            }).then(function (result) {
+                if (!result?.success) {
+                    return Promise.reject(new Error(result?.error ?? _('Unable to save %s').format(path)));
+                }
+            });
+        });
+        return promise;
+    },
+
     version: function () {
         return callNikkiVersion();
+    },
+
+    proxyGroups: function () {
+        return L.resolveDefault(callNikkiProxyGroups(), []);
+    },
+
+    updateSubscriptions: function () {
+        return callNikkiUpdateSubscriptions();
+    },
+
+    // null when the router could not be asked
+    subscriptionStatus: function () {
+        return L.resolveDefault(callNikkiSubscriptionStatus(), null);
+    },
+
+    // the lines of a log written since the last call; pass the offset and marker it returned
+    logTail: function (name, offset, marker) {
+        return callNikkiLogTail(name, offset, marker);
     },
 
     profile: function (defaults) {

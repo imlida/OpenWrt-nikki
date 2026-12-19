@@ -4,8 +4,8 @@
         "read": {
             "uci": [ "nikki" ],
             "ubus": {
-                "rc": [ "*" ],
-                "luci.nikki": [ "*" ]
+                "rc": [ "list" ],
+                "luci.nikki": [ "version", "proxy_groups", "subscription_status", "log_tail", "get_identifiers" ]
             },
             "file": {
                 "/etc/nikki/profiles/*.yaml": ["read"],
@@ -22,13 +22,16 @@
         },
         "write": {
             "uci": [ "nikki" ],
+            "ubus": {
+                "rc": [ "init" ],
+                "luci.nikki": [ "profile", "update_subscription", "update_subscriptions", "api", "save_file", "debug" ]
+            },
             "file": {
                 "/etc/nikki/profiles/*.yaml": ["write"],
                 "/etc/nikki/profiles/*.yml": ["write"],
                 "/etc/nikki/subscriptions/*.yaml": ["write"],
                 "/etc/nikki/subscriptions/*.yml": ["write"],
                 "/etc/nikki/mixin.yaml": ["write"],
-                "/etc/nikki/run/config.yaml": ["write"],
                 "/etc/nikki/run/providers/rule/*": ["write"],
                 "/etc/nikki/run/providers/proxy/*": ["write"],
                 "/var/log/nikki/*.log": ["write"],

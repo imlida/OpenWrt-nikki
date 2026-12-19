@@ -2,15 +2,101 @@
 'require form';
 'require view';
 'require uci';
+'require ui';
+'require dom';
 'require tools.nikki as nikki';
 
 return view.extend({
     load: function () {
         return Promise.all([
-            uci.load('nikki')
+            uci.load('nikki'),
+            nikki.subscriptionStatus()
         ]);
     },
     render: function (data) {
+        // what the router reports about the subscriptions, fetched again while updates run
+        let status = data[1] ?? {};
+        let watching = null;
+
+        const fill = function (node) {
+            const state = status[node.getAttribute('data-subscription')] ?? {};
+            const field = node.getAttribute('data-field');
+            if (field !== 'update') {
+                dom.content(node, state[field] ?? '-');
+            } else if (state.updating) {
+                dom.content(node, E('em', {}, _('Updating...')));
+            } else {
+                dom.content(node, [
+                    state.update ?? '-',
+                    state.success === '0' ? E('div', { style: 'color: red;' }, _('Last update failed')) : ''
+                ]);
+            }
+        };
+
+        const refresh = function () {
+            document.querySelectorAll('[data-subscription][data-field]').forEach(fill);
+        };
+
+        const updating = function () {
+            return Object.keys(status).some(function (name) {
+                return status[name].updating;
+            });
+        };
+
+        // Fetch the status until no update runs anymore. An update that was just started may not
+        // be reported yet, so the status is fetched for some time at least.
+        const watch = function (atLeast) {
+            const until = Date.now() + (atLeast ?? 0);
+            if (watching) {
+                watching.until = Math.max(watching.until, until);
+                return watching.promise;
+            }
+            watching = { until: until };
+            watching.promise = new Promise(function (resolve) {
+                // the router may be restarting; after about a minute without an answer, give up
+                let failures = 0;
+                const step = function () {
+                    nikki.subscriptionStatus().then(function (result) {
+                        if (result) {
+                            status = result;
+                            failures = 0;
+                            refresh();
+                        } else {
+                            failures++;
+                        }
+                        if (failures < 30 && (updating() || Date.now() < watching.until)) {
+                            window.setTimeout(step, 2000);
+                        } else {
+                            watching = null;
+                            resolve();
+                        }
+                    });
+                };
+                window.setTimeout(step, 1000);
+            });
+            return watching.promise;
+        };
+
+        const started = function (names, result) {
+            if (!result?.success) {
+                ui.addNotification(null, E('p', {}, _('The update could not be started. Save & Apply new subscriptions before updating them.')), 'error');
+                return;
+            }
+            for (const name of names) {
+                status[name] = Object.assign({}, status[name], { updating: true });
+            }
+            refresh();
+            return watch(5000);
+        };
+
+        const cell = function (field) {
+            return function (section_id) {
+                const node = E('span', { 'data-subscription': section_id, 'data-field': field });
+                fill(node);
+                return node;
+            };
+        };
+
         let m, s, o, so;
 
         m = new form.Map('nikki');
@@ -23,6 +109,24 @@ return view.extend({
         o.root_directory = nikki.profilesDir;
         o.write = function (section_id, formvalue) {
             return true;
+        };
+
+        o = s.option(form.Flag, 'scheduled_subscription_update', _('Scheduled Subscription Update'));
+        o.description = _('Update all subscriptions on a schedule, and reload the service when the subscription in use changed.');
+        o.rmempty = false;
+
+        o = s.option(form.Value, 'scheduled_subscription_update_cron', _('Scheduled Subscription Update Cron'));
+        o.retain = true;
+        o.rmempty = false;
+        o.depends('scheduled_subscription_update', '1');
+
+        o = s.option(form.Button, '_update_subscriptions', _('Update All Subscriptions'));
+        o.inputstyle = 'positive';
+        o.inputtitle = _('Update All');
+        o.onclick = function () {
+            return nikki.updateSubscriptions().then(function (result) {
+                return started(Object.keys(status), result);
+            });
         };
 
         s = m.section(form.GridSection, 'subscription', _('Subscription'));
@@ -39,33 +143,31 @@ return view.extend({
             return this.super('handleRemove', [section_id, ev]);
         };
 
-        o = s.option(form.Value, 'used', _('Used'));
+        o = s.option(form.DummyValue, '_used', _('Used'));
         o.modalonly = false;
-        o.optional = true;
-        o.readonly = true;
+        o.textvalue = cell('used');
 
-        o = s.option(form.Value, 'total', _('Total'));
+        o = s.option(form.DummyValue, '_total', _('Total'));
         o.modalonly = false;
-        o.optional = true;
-        o.readonly = true;
+        o.textvalue = cell('total');
 
-        o = s.option(form.Value, 'expire', _('Expire At'));
+        o = s.option(form.DummyValue, '_expire', _('Expire At'));
         o.modalonly = false;
-        o.optional = true;
-        o.readonly = true;
+        o.textvalue = cell('expire');
 
-        o = s.option(form.Value, 'update', _('Update At'));
+        o = s.option(form.DummyValue, '_update', _('Update At'));
         o.modalonly = false;
-        o.optional = true;
-        o.readonly = true;
+        o.textvalue = cell('update');
 
         o = s.option(form.Button, 'update_subscription');
         o.editable = true;
         o.inputstyle = 'positive';
         o.inputtitle = _('Update');
         o.modalonly = false;
-        o.onclick = function (_, section_id) {
-            return nikki.updateSubscription(section_id);
+        o.onclick = function (ev, section_id) {
+            return nikki.updateSubscription(section_id).then(function (result) {
+                return started([section_id], result);
+            });
         };
 
         o = s.option(form.Value, 'info_url', _('Subscription Info Url'));
@@ -119,6 +221,10 @@ return view.extend({
         so = o.subsection.option(form.Flag, 'for_content', _('Use for Subscription Content'));
         so.default = '1';
         so.rmempty = false;
+
+        if (updating()) {
+            watch();
+        }
 
         return m.render();
     }

@@ -6,12 +6,131 @@
 'require poll';
 'require tools.nikki as nikki';
 
+// the most of a log that is kept on the page
+const CONTENT_LIMIT = 1024 * 1024;
+
+// Show a log in a textarea as it grows. Only what was written since the last poll is fetched, and
+// only while the tab of the log is shown. The view stays at the end unless it was scrolled up.
+function followLog(option, name, tail) {
+    const state = {
+        offset: tail?.offset ?? 0,
+        marker: tail?.marker ?? '',
+        content: tail?.data ?? '',
+        follow: true,
+        // a clear makes the answers to polls that were already on the way useless
+        generation: 0,
+        busy: false,
+        textarea: null
+    };
+
+    const atEnd = function (textarea) {
+        return textarea.scrollTop + textarea.clientHeight >= textarea.scrollHeight - 8;
+    };
+
+    const show = function (textarea) {
+        if (textarea.value !== state.content) {
+            const top = textarea.scrollTop;
+            textarea.value = state.content;
+            textarea.scrollTop = top;
+        }
+        if (state.follow) {
+            textarea.scrollTop = textarea.scrollHeight;
+        }
+    };
+
+    // the textarea, which is drawn again when the settings on the page are saved
+    const element = function () {
+        // nothing is drawn before the map is rendered
+        if (!option.map?.root) {
+            return null;
+        }
+        const textarea = option.getUIElement('log')?.node?.firstElementChild ?? null;
+        if (textarea && textarea !== state.textarea) {
+            state.textarea = textarea;
+            textarea.addEventListener('scroll', function () {
+                state.follow = atEnd(textarea);
+            });
+            textarea.closest('[data-tab]')?.addEventListener('cbi-tab-active', function () {
+                show(textarea);
+                update();
+            });
+        }
+        return textarea;
+    };
+
+    const update = function () {
+        const textarea = element();
+        if (!textarea || textarea.offsetParent === null || state.busy) {
+            return Promise.resolve();
+        }
+        const generation = state.generation;
+        state.busy = true;
+        return nikki.logTail(name, state.offset, state.marker).then(function (tail) {
+            if (generation !== state.generation || typeof tail?.offset !== 'number') {
+                return;
+            }
+            let content = tail.reset ? tail.data : state.content + tail.data;
+            if (content.length > CONTENT_LIMIT) {
+                content = content.substring(content.indexOf('\n', content.length - CONTENT_LIMIT) + 1);
+            }
+            state.content = content;
+            state.offset = tail.offset;
+            state.marker = tail.marker;
+        }).catch(function () {
+            // tried again with the next poll
+        }).finally(function () {
+            state.busy = false;
+            const textarea = element();
+            if (textarea && textarea.offsetParent !== null) {
+                show(textarea);
+            }
+        });
+    };
+
+    option.rows = 25;
+    option.wrap = false;
+    option.readonly = true;
+    option.cfgvalue = function (section_id) {
+        return state.content;
+    };
+    option.write = function (section_id, formvalue) {
+        return true;
+    };
+    option.remove = function (section_id) {
+        return true;
+    };
+
+    return {
+        // polls once the page is drawn
+        start: function () {
+            poll.add(update);
+        },
+        clear: function () {
+            state.generation++;
+            state.content = '';
+            state.offset = 0;
+            state.marker = '';
+            const textarea = element();
+            if (textarea) {
+                show(textarea);
+            }
+        },
+        scrollToEnd: function () {
+            state.follow = true;
+            const textarea = element();
+            if (textarea) {
+                show(textarea);
+            }
+        }
+    };
+}
+
 return view.extend({
     load: function () {
         return Promise.all([
             uci.load('nikki'),
-            nikki.getAppLog(),
-            nikki.getCoreLog()
+            L.resolveDefault(nikki.logTail('app', 0, ''), {}),
+            L.resolveDefault(nikki.logTail('core', 0, ''), {})
         ]);
     },
     render: function (data) {
@@ -38,6 +157,7 @@ return view.extend({
         o.depends('scheduled_clear', '1');
 
         o = s.taboption('log_config', form.Value, 'scheduled_clear_size_limit', _('Scheduled Clear Size Limit'));
+        o.description = _('A log larger than this is trimmed to its newest half.');
         o.retain = true;
         o.rmempty = false;
         o.datatype = 'uinteger';
@@ -53,68 +173,46 @@ return view.extend({
 
         s.tab('app_log', _('App Log'));
 
+        let appLogView;
+
         o = s.taboption('app_log', form.Button, 'clear_app_log');
         o.inputstyle = 'negative';
         o.inputtitle = _('Clear Log');
-        o.onclick = function (_, section_id) {
-            m.lookupOption('_app_log', section_id)[0].getUIElement(section_id).setValue('');
-            return nikki.clearAppLog();
+        o.onclick = function () {
+            return nikki.clearAppLog().then(function () {
+                appLogView.clear();
+            });
         };
 
         o = s.taboption('app_log', form.TextValue, '_app_log');
-        o.rows = 25;
-        o.wrap = false;
-        o.load = function (section_id) {
-            return appLog;
-        };
-        o.write = function (section_id, formvalue) {
-            return true;
-        };
-        poll.add(L.bind(function () {
-            const option = this;
-            return L.resolveDefault(nikki.getAppLog()).then(function (log) {
-                option.getUIElement('log').setValue(log);
-            });
-        }, o));
+        appLogView = followLog(o, 'app', appLog);
 
         o = s.taboption('app_log', form.Button, 'scroll_app_log_to_bottom');
         o.inputtitle = _('Scroll To Bottom');
-        o.onclick = function (_, section_id) {
-            const element = m.lookupOption('_app_log', section_id)[0].getUIElement(section_id).node.firstChild;
-            element.scrollTop = element.scrollHeight;
+        o.onclick = function () {
+            appLogView.scrollToEnd();
         };
 
         s.tab('core_log', _('Core Log'));
 
+        let coreLogView;
+
         o = s.taboption('core_log', form.Button, 'clear_core_log');
         o.inputstyle = 'negative';
         o.inputtitle = _('Clear Log');
-        o.onclick = function (_, section_id) {
-            m.lookupOption('_core_log', section_id)[0].getUIElement(section_id).setValue('');
-            return nikki.clearCoreLog();
+        o.onclick = function () {
+            return nikki.clearCoreLog().then(function () {
+                coreLogView.clear();
+            });
         };
 
         o = s.taboption('core_log', form.TextValue, '_core_log');
-        o.rows = 25;
-        o.wrap = false;
-        o.load = function (section_id) {
-            return coreLog;
-        };
-        o.write = function (section_id, formvalue) {
-            return true;
-        };
-        poll.add(L.bind(function () {
-            const option = this;
-            return L.resolveDefault(nikki.getCoreLog()).then(function (log) {
-                option.getUIElement('log').setValue(log);
-            });
-        }, o));
+        coreLogView = followLog(o, 'core', coreLog);
 
         o = s.taboption('core_log', form.Button, 'scroll_core_log_to_bottom');
         o.inputtitle = _('Scroll To Bottom');
-        o.onclick = function (_, section_id) {
-            const element = m.lookupOption('_core_log', section_id)[0].getUIElement(section_id).node.firstChild;
-            element.scrollTop = element.scrollHeight;
+        o.onclick = function () {
+            coreLogView.scrollToEnd();
         };
 
         s.tab('debug_log', _('Debug Log'));
@@ -124,25 +222,21 @@ return view.extend({
         o.inputtitle = _('Generate & Download');
         o.onclick = function () {
             return nikki.debug().then(function () {
-                fs.read_direct(nikki.debugLogPath, 'blob').then(function (data) {
-                    // create url
-                    const url = window.URL.createObjectURL(data, { type: 'text/markdown' });
-                    // create link
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.download = 'debug.log';
-                    // append to body
-                    document.body.appendChild(link);
-                    // download
-                    link.click();
-                    // remove from body
-                    document.body.removeChild(link);
-                    // revoke url
-                    window.URL.revokeObjectURL(url);
-                });
+                return fs.read_direct(nikki.debugLogPath, 'blob');
+            }).then(function (data) {
+                const url = window.URL.createObjectURL(new Blob([data], { type: 'text/markdown' }));
+                const link = E('a', { href: url, download: 'debug.log' });
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                window.URL.revokeObjectURL(url);
             });
         };
 
-        return m.render();
+        return m.render().then(function (node) {
+            appLogView.start();
+            coreLogView.start();
+            return node;
+        });
     }
 });

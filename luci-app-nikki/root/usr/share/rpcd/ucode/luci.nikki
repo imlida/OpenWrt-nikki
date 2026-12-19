@@ -2,95 +2,298 @@
 
 'use strict';
 
-import { access, popen, writefile } from 'fs';
-import { get_users, get_groups, get_cgroups, load_profile, shellquote } from '/etc/nikki/ucode/include.uc';
+import { access, popen, readfile, writefile, open, stat, unlink, rename, mkdir, chmod, readlink } from 'fs';
+import { cursor } from 'uci';
+import { get_users, get_groups, get_cgroups, load_facts, shellquote, package_version, core_version } from '/etc/nikki/ucode/include.uc';
+
+const HOME_DIR = '/etc/nikki';
+const RUN_PROFILE_PATH = `${HOME_DIR}/run/config.yaml`;
+const TEMP_DIR = '/var/run/nikki';
+// subscriptions that are being updated in the background: <section>.pid, all.pid for all of them
+const SUBSCRIPTION_STATE_DIR = `${TEMP_DIR}/subscription`;
+const LOG_PATHS = { app: '/var/log/nikki/app.log', core: '/var/log/nikki/core.log' };
+// what a poll of a log returns at most
+const LOG_CHUNK = 262144;
+
+// the files the editor may change, and whether they are YAML documents
+const EDITABLE = [
+	{ pattern: /^\/etc\/nikki\/profiles\/[^\/]+\.ya?ml$/, yaml: true },
+	{ pattern: /^\/etc\/nikki\/subscriptions\/[^\/]+\.ya?ml$/, yaml: true },
+	{ pattern: /^\/etc\/nikki\/mixin\.yaml$/, yaml: true },
+	{ pattern: /^\/etc\/nikki\/run\/providers\/(rule|proxy)\/[^\/]+$/, yaml: false }
+];
+
+function run(command) {
+	const process = popen(`(${command}) < /dev/null 2>&1`, 'r');
+	if (!process) {
+		return { code: -1, output: '' };
+	}
+	const output = process.read('all') ?? '';
+	return { code: process.close(), output: output };
+}
+
+// the settings of the profile in use, as the service found them on start
+function profile_facts() {
+	const facts = load_facts();
+	if (length(keys(facts)) || !access(RUN_PROFILE_PATH, 'r')) {
+		return facts;
+	}
+	// a core that an older version of the service started
+	const result = run(`yq -M -o json '{"api_listen": .external-controller, "api_tls_listen": .external-controller-tls, "api_secret": .secret, "ui_name": .external-ui-name, "proxy_groups": [.proxy-groups[] | .name | select(. != null)]}' ${shellquote(RUN_PROFILE_PATH)}`);
+	try {
+		return json(result.output) ?? {};
+	} catch (e) {
+		return {};
+	}
+}
+
+function is_section(name, section_type) {
+	return type(name) == 'string' && match(name, /^[A-Za-z0-9_]+$/) && cursor().get('nikki', name) == section_type;
+}
+
+// whether the process of the pid file still runs
+function running(pidfile) {
+	const pid = trim(readfile(pidfile) ?? '');
+	return match(pid, /^[0-9]+$/) != null && index(readfile(`/proc/${pid}/cmdline`) ?? '', 'update_subscription') >= 0;
+}
+
+// Start an update in the background: a download can take longer than LuCI waits for an answer.
+function start_update(name, args) {
+	mkdir(TEMP_DIR, 0700);
+	mkdir(SUBSCRIPTION_STATE_DIR, 0700);
+	const pidfile = `${SUBSCRIPTION_STATE_DIR}/${name}.pid`;
+	if (running(pidfile)) {
+		return true;
+	}
+	// a stale pid file could name another process by now
+	unlink(pidfile);
+	// what the kernel runs for the init script, so that the pid file names the update itself
+	return system(`start-stop-daemon -S -b -m -p ${shellquote(pidfile)} -x /bin/sh -- /etc/rc.common /etc/init.d/nikki ${args}`) == 0;
+}
+
+// The data of a log from offset on. marker is what the caller got with the end of its last data:
+// when the log does not end the same way there anymore, it was cleared or trimmed meanwhile and
+// is read again from its end. Only whole lines are returned.
+function read_log(path, offset, marker) {
+	const size = stat(path)?.size ?? 0;
+	const file = open(path, 'r');
+	if (!file) {
+		return { size: 0, offset: 0, marker: '', data: '', reset: true };
+	}
+	let reset = true;
+	if (type(offset) == 'int' && offset > 0 && offset <= size && type(marker) == 'string') {
+		const length_of_marker = min(32, offset);
+		file.seek(offset - length_of_marker, 0);
+		reset = hexenc(file.read(length_of_marker) ?? '') != marker;
+	} else if (offset === 0 && marker === '') {
+		reset = false;
+	}
+	let start = reset ? max(0, size - LOG_CHUNK) : offset;
+	if (!reset && size - start > LOG_CHUNK) {
+		// too much at once: the newest part instead
+		start = size - LOG_CHUNK;
+		reset = true;
+	}
+	file.seek(start, 0);
+	let data = start < size ? (file.read(size - start) ?? '') : '';
+	if (reset && start > 0) {
+		// from the first whole line on
+		const newline = index(data, '\n');
+		start += newline + 1;
+		data = newline >= 0 ? substr(data, newline + 1) : '';
+	}
+	// up to the last whole line: the rest may still be written
+	const last = rindex(data, '\n');
+	data = last >= 0 ? substr(data, 0, last + 1) : '';
+	const end = start + length(data);
+	let end_marker = '';
+	if (end > 0) {
+		const length_of_marker = min(32, end);
+		file.seek(end - length_of_marker, 0);
+		end_marker = hexenc(file.read(length_of_marker) ?? '');
+	}
+	file.close();
+	return { size: size, offset: end, marker: end_marker, data: data, reset: reset };
+}
+
+function editable(path) {
+	if (type(path) != 'string' || index(path, '/../') >= 0 || index(path, '/./') >= 0) {
+		return null;
+	}
+	for (let entry in EDITABLE) {
+		if (match(path, entry.pattern)) {
+			return entry;
+		}
+	}
+	return null;
+}
+
+function temp_path(path) {
+	const slash = rindex(path, '/');
+	return `${substr(path, 0, slash)}/.${substr(path, slash + 1)}.luci-tmp`;
+}
 
 const methods = {
 	version: {
 		call: function() {
-			let process;
-			let app = '';
-			if (system('command -v opkg') == 0) {
-				process = popen('opkg list-installed luci-app-nikki | cut -d " " -f 3');
-				if (process) {
-					app = trim(process.read('all'));
-					process.close();
-				}
-			} else if (system('command -v apk') == 0) {
-				process = popen('apk list -I luci-app-nikki | cut -d " " -f 1 | cut -d "-" -f 4');
-				if (process) {
-					app = trim(process.read('all'));
-					process.close();
-				}
-			}
-			let core = '';
-			process = popen('mihomo -v | grep Mihomo | cut -d " " -f 3');
-			if (process) {
-				core = trim(process.read('all'));
-				process.close();
-			}
-			return { app: app, core: core };
+			return { app: package_version('luci-app-nikki') ?? '', core: core_version() ?? '' };
 		}
 	},
 	profile: {
 		args: { defaults: {} },
 		call: function(req) {
-			let profile = {};
+			// only what was asked for: the profile holds the credentials of the proxies
 			const defaults = req.args?.defaults ?? {};
-			const filepath = '/etc/nikki/run/config.yaml';
-			const tmpFilepath = '/var/run/nikki/profile.json';
-			if (access(filepath, 'r')) {
-				writefile(tmpFilepath, defaults);
-				const command = `yq -M -p yaml -o json eval-all 'select(fi == 0) *? select(fi == 1)' ${tmpFilepath} ${filepath}`;
-				const process = popen(command);
-				if (process) {
-					profile = json(process);
-					process.close();
-				}
+			const facts = profile_facts();
+			const known = {
+				'external-ui-name': 'ui_name',
+				'external-controller': 'api_listen',
+				'external-controller-tls': 'api_tls_listen',
+				'secret': 'api_secret'
+			};
+			const result = {};
+			for (let key in defaults) {
+				result[key] = (known[key] != null && facts[known[key]] != null) ? facts[known[key]] : defaults[key];
 			}
-			return profile;
+			return result;
+		}
+	},
+	proxy_groups: {
+		call: function() {
+			const groups = profile_facts().proxy_groups;
+			return { groups: type(groups) == 'array' ? groups : [] };
 		}
 	},
 	update_subscription: {
 		args: { section_id: 'section_id' },
 		call: function(req) {
-			let success = false;
 			const section_id = req.args?.section_id;
-			if (section_id) {
-				success = system(['service', 'nikki', 'update_subscription', section_id]) == 0;
+			if (!is_section(section_id, 'subscription')) {
+				return { success: false };
 			}
-			return { success: success };
+			return { success: start_update(section_id, `update_subscription ${shellquote(section_id)}`) };
+		}
+	},
+	update_subscriptions: {
+		call: function() {
+			return { success: start_update('all', 'update_subscriptions') };
+		}
+	},
+	subscription_status: {
+		call: function() {
+			const uci = cursor();
+			const all = running(`${SUBSCRIPTION_STATE_DIR}/all.pid`);
+			const result = {};
+			uci.foreach('nikki', 'subscription', (section) => {
+				const name = section['.name'];
+				result[name] = {
+					updating: all || running(`${SUBSCRIPTION_STATE_DIR}/${name}.pid`),
+					success: section.success,
+					update: section.update,
+					expire: section.expire,
+					used: section.used,
+					total: section.total,
+					available: section.available
+				};
+			});
+			return { subscriptions: result };
 		}
 	},
 	api: {
 		args: { method: 'method', path: 'path', query: 'query', body: 'body' },
 		call: function(req) {
-			let result = {};
-
 			const method = req.args?.method;
 			const path = req.args?.path;
-			const query = req.args?.query;
-			const body = req.args?.body;
-
-			const profile = load_profile();
-			const api_listen = profile['external-controller'];
-			const api_tls_listen = profile['external-controller-tls'];
-			const api_secret = profile['secret'];
-			if (!api_listen && !api_tls_listen) {
-				return result;
+			if (!match(method ?? '', /^(GET|POST|PUT|PATCH|DELETE)$/) || substr(path ?? '', 0, 1) != '/') {
+				return {};
 			}
-
-			const protocol = api_tls_listen ? 'https' : 'http';
-
-			const url = (api_tls_listen ?? api_listen) + path;
-
-			const process = popen(`curl --proto-default ${shellquote(protocol)} --insecure --request ${shellquote(method)} --oauth2-bearer ${shellquote(api_secret)} --url-query ${shellquote(query)} --data ${shellquote(body)} ${shellquote(url)}`);
-			if (process) {
-				result = json(process);
-				process.close();
+			const facts = profile_facts();
+			const listen = facts.api_tls_listen ?? facts.api_listen;
+			const m = match(listen ?? '', /^(.*):([0-9]+)$/);
+			if (!m) {
+				return {};
 			}
-
-			return result;
+			let host = m[1];
+			if (host == '' || host == '0.0.0.0' || host == '::' || host == '[::]') {
+				host = '127.0.0.1';
+			} else if (index(host, ':') >= 0 && substr(host, 0, 1) != '[') {
+				host = `[${host}]`;
+			}
+			const url = `${facts.api_tls_listen != null ? 'https' : 'http'}://${host}:${m[2]}${path}`;
+			let command = `curl -g -s -k --connect-timeout 5 --max-time 60 --request ${shellquote(method)}`;
+			// the secret goes to curl in a file: every user of the router can read a command line
+			let config = null;
+			const secret = facts.api_secret != null ? sprintf('%s', facts.api_secret) : '';
+			if (secret != '' && !match(secret, /[\r\n]/)) {
+				mkdir(TEMP_DIR, 0700);
+				config = `${TEMP_DIR}/curl.${readlink('/proc/self')}`;
+				writefile(config, `oauth2-bearer = "${replace(replace(secret, /\\/g, '\\\\'), /"/g, '\\"')}"\n`);
+				chmod(config, 0600);
+				command += ` -K ${shellquote(config)}`;
+			}
+			if (req.args?.query != null) {
+				command += ` --url-query ${shellquote(req.args.query)}`;
+			}
+			if (req.args?.body != null) {
+				command += ` --data ${shellquote(req.args.body)}`;
+			}
+			const result = run(`${command} ${shellquote(url)}`);
+			if (config != null) {
+				unlink(config);
+			}
+			let data = null;
+			try {
+				data = json(result.output);
+			} catch (e) {
+				data = null;
+			}
+			return type(data) == 'object' ? data : {};
+		}
+	},
+	log_tail: {
+		args: { name: 'name', offset: 0, marker: 'marker' },
+		call: function(req) {
+			const path = LOG_PATHS[req.args?.name];
+			if (path == null) {
+				return { error: 'unknown log' };
+			}
+			return read_log(path, req.args?.offset, req.args?.marker);
+		}
+	},
+	save_file: {
+		args: { path: 'path', data: 'data', append: false, commit: false },
+		call: function(req) {
+			const path = req.args?.path;
+			const entry = editable(path);
+			if (entry == null) {
+				return { success: false, error: 'This file cannot be changed here.' };
+			}
+			// the chunks go to a file next to the target, which replaces it in one step at the end
+			const temp = temp_path(path);
+			const file = open(temp, req.args?.append ? 'a' : 'w');
+			if (!file) {
+				return { success: false, error: `Cannot write ${temp}.` };
+			}
+			file.write(req.args?.data ?? '');
+			file.close();
+			if (!req.args?.commit) {
+				return { success: true };
+			}
+			if (entry.yaml) {
+				const result = run(`yq -M -e 'tag == "!!map" or tag == "!!null"' ${shellquote(temp)} > /dev/null`);
+				if (result.code != 0) {
+					unlink(temp);
+					const message = trim(replace(result.output, temp, path));
+					return { success: false, error: message != '' ? message : 'The content is not a YAML mapping.' };
+				}
+			}
+			// files with credentials are only readable by root, unless they were before
+			chmod(temp, stat(path)?.mode ?? 0600);
+			if (!rename(temp, path)) {
+				unlink(temp);
+				return { success: false, error: `Cannot replace ${path}.` };
+			}
+			return { success: true };
 		}
 	},
 	get_identifiers: {

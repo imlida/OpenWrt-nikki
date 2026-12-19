@@ -13,10 +13,20 @@ return view.extend({
         return Promise.all([
             uci.load('nikki'),
             network.getNetworks(),
+            nikki.proxyGroups(),
         ]);
     },
     render: function (data) {
         const networks = data[1];
+        // the proxy groups of the profile in use, to choose from as the node of rules
+        const proxyGroups = data[2];
+        const addProxyGroups = function (option) {
+            for (const group of proxyGroups) {
+                if (!option.keylist?.includes(group)) {
+                    option.value(group);
+                }
+            }
+        };
 
         let m, s, o, so;
 
@@ -495,6 +505,7 @@ return view.extend({
         so.depends('type', 'http');
         so.value('GLOBAL');
         so.value('DIRECT');
+        addProxyGroups(so);
 
         so = o.subsection.option(form.Value, 'file_size_limit', _('File Size Limit'));
         so.datatype = 'uinteger';
@@ -566,6 +577,7 @@ return view.extend({
         so.value('DIRECT');
         so.value('REJECT');
         so.value('REJECT-DROP');
+        addProxyGroups(so);
 
         so = o.subsection.option(form.Flag, 'no_resolve', _('No Resolve'));
         so.rmempty = false;
