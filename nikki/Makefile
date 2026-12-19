@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nikki
-PKG_VERSION:=2026.12.12.1
+PKG_VERSION:=2026.12.12.2
 PKG_RELEASE:=1
 
 # The dashboard that the package ships, so that there is one where GitHub cannot be reached: the
