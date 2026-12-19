@@ -20,8 +20,9 @@ rm -f /etc/config/nikki
 rm -rf /etc/nikki
 # remove log
 rm -rf /var/log/nikki
-# remove temp
+# remove temp, a pending rollback of the MCP server ends with it
 rm -rf /var/run/nikki
+rm -rf /var/run/nikki-mcp
 # remove feed
 if [ -x "/bin/opkg" ]; then
 	if grep -q nikki /etc/opkg/customfeeds.conf; then
