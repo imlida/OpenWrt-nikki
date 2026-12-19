@@ -11,6 +11,9 @@ jobs:
     name: ${{ matrix.arch }}-${{ matrix.branch }} release
     runs-on: ubuntu-latest
     continue-on-error: true
+    # to create the release and add its files, also where the token is read-only by default
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +87,10 @@ jobs:
           files: |
             nikki_${{ matrix.arch }}-${{ matrix.branch }}.tar.gz
 
-      - name: upload
+      # The feed is deployed to the Cloudflare Pages project of nikkinikki-org with its
+      # secrets, so a fork publishes the release only.
+      - if: github.repository == 'nikkinikki-org/OpenWrt-nikki'
+        name: upload
         uses: actions/upload-artifact@v7
         with:
           name: feed_nikki_${{ matrix.arch }}-${{ matrix.branch }}
@@ -92,6 +98,7 @@ jobs:
 
   feed:
     needs: release
+    if: github.repository == 'nikkinikki-org/OpenWrt-nikki'
     name: feed
     runs-on: ubuntu-latest
 
