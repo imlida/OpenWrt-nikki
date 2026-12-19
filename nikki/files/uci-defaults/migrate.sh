@@ -242,6 +242,21 @@ mcp_confirm_timeout=$(uci -q get nikki.mcp.confirm_timeout); [ -z "$mcp_confirm_
 
 mcp_token=$(uci -q get nikki.mcp.token); [ -z "$mcp_token" ] && uci set nikki.mcp.token="$(tr -d '-' < /proc/sys/kernel/random/uuid)$(tr -d '-' < /proc/sys/kernel/random/uuid)"
 
+# the default config named this option proxy_server_nameserver_policy, which nothing reads
+uci -q del nikki.mixin.proxy_server_nameserver_policy
+mixin_dns_proxy_server_nameserver_policy=$(uci -q get nikki.mixin.dns_proxy_server_nameserver_policy); [ -z "$mixin_dns_proxy_server_nameserver_policy" ] && uci set nikki.mixin.dns_proxy_server_nameserver_policy=0
+
+# the TUN device in use is kept with the profile in /var/run/nikki/facts.json
+uci -q del nikki.routing.tun_device
+
+# the remaining traffic of a subscription was saved as "avaliable"
+uci show nikki | grep -E '^nikki\.[^.=]+\.avaliable=' | cut -d '=' -f 1 | while read -r subscription_avaliable; do
+	uci rename "$subscription_avaliable=available"
+done
+
+config_scheduled_subscription_update=$(uci -q get nikki.config.scheduled_subscription_update); [ -z "$config_scheduled_subscription_update" ] && uci set nikki.config.scheduled_subscription_update=0
+config_scheduled_subscription_update_cron=$(uci -q get nikki.config.scheduled_subscription_update_cron); [ -z "$config_scheduled_subscription_update_cron" ] && uci set nikki.config.scheduled_subscription_update_cron="0 4 * * *"
+
 # commit
 uci commit nikki
 

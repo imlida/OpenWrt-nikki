@@ -31,7 +31,7 @@ VIRTUAL_WIDGETS = {'Button', 'DummyValue', 'SectionValue', 'HiddenValue'}
 # Differences that are known and wanted, with the reason. Keys are "type.option".
 ACCEPTED = {
     'config.init': 'marker of a fresh installation that uci-defaults/init.sh removes at the first boot',
-    'mixin.proxy_server_nameserver_policy': 'nikki.conf sets this name, but mixin.uc and LuCI read dns_proxy_server_nameserver_policy',
+    'subscription.avaliable': 'misspelled name of available, which a subscription update removes when a restored backup still has it',
 }
 
 
@@ -198,6 +198,11 @@ def read_shell(found):
                     found.option(section_type, option, place)
             for section, option in re.findall(r'uci (?:-q )?get nikki\.(\w+)\.(\w+)', line):
                 found.option(section, option, place)
+            # the helper of nikki.init that writes the info of a subscription
+            for section, option in re.findall(r'subscription_set\s+"([$\w]+)"\s+"(\w+)"', line):
+                section_type = holders.get(section, section)
+                if re.fullmatch(r'\w+', section_type):
+                    found.option(section_type, option, place)
 
 
 def main():

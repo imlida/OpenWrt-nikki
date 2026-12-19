@@ -19,6 +19,8 @@ export const TYPES = {
 			start_delay: { type: 'uint', description: 'Seconds to wait before starting at boot.' },
 			scheduled_restart: { type: 'bool', description: 'Restart the service on the schedule in scheduled_restart_cron.' },
 			scheduled_restart_cron: { type: 'string', format: 'cron', description: 'Cron expression (5 fields) of the scheduled restart, e.g. "0 3 * * *".' },
+			scheduled_subscription_update: { type: 'bool', description: 'Update all subscriptions on the schedule in scheduled_subscription_update_cron; the service reloads when the subscription in use changed.' },
+			scheduled_subscription_update_cron: { type: 'string', format: 'cron', description: 'Cron expression (5 fields) of the scheduled subscription update, e.g. "0 4 * * *".' },
 			test_profile: { type: 'bool', description: 'Test the generated profile with the core before starting and refuse to start when the test fails.' },
 			core_only: { type: 'bool', description: 'Only run the core with the selected profile as-is: no mixin and no transparent proxy.' }
 		}
@@ -76,7 +78,7 @@ export const TYPES = {
 			download: { type: 'string', readonly: true, description: 'Downloaded traffic reported by the provider.' },
 			total: { type: 'string', readonly: true, description: 'Traffic quota reported by the provider.' },
 			used: { type: 'string', readonly: true, description: 'Used traffic.' },
-			avaliable: { type: 'string', readonly: true, description: 'Remaining traffic.' },
+			available: { type: 'string', readonly: true, description: 'Remaining traffic.' },
 			update: { type: 'string', readonly: true, description: 'Time of the last successful update.' },
 			success: { type: 'bool', readonly: true, description: 'Whether the last update succeeded.' }
 		}
@@ -385,8 +387,7 @@ export const TYPES = {
 			tun_route_table: { type: 'uint', description: 'Routing table of TUN.' },
 			cgroup_id: { type: 'string', format: 'number', description: 'net_cls class id of the core (cgroup v1 only).' },
 			cgroup_name: { type: 'string', format: 'identifier', description: 'cgroup name of the core (cgroup v1 only).' },
-			dummy_device: { type: 'string', format: 'ifname', description: 'Dummy device that routes the fake-ip IPv6 range.' },
-			tun_device: { type: 'string', readonly: true, description: 'TUN device in use, written by the service.' }
+			dummy_device: { type: 'string', format: 'ifname', description: 'Dummy device that routes the fake-ip IPv6 range.' }
 		}
 	}
 };

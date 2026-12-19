@@ -549,7 +549,7 @@ function tool_get_status(args, ctx) {
 			last_update_succeeded: present(TYPES.subscription.options.success, s.success),
 			used: s.used,
 			total: s.total,
-			available: s.avaliable,
+			available: s.available ?? s.avaliable,
 			expire: s.expire
 		});
 	}

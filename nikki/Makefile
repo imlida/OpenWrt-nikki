@@ -36,17 +36,17 @@ define Package/nikki/install
 
 	$(INSTALL_DATA) $(CURDIR)/files/mixin.yaml $(1)/etc/nikki/mixin.yaml
 
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/include.uc $(1)/etc/nikki/ucode/include.uc
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/mixin.uc $(1)/etc/nikki/ucode/mixin.uc
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/hijack.ut $(1)/etc/nikki/ucode/hijack.ut
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/include.uc $(1)/etc/nikki/ucode/include.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/mixin.uc $(1)/etc/nikki/ucode/mixin.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/hijack.ut $(1)/etc/nikki/ucode/hijack.ut
 
 	$(INSTALL_DIR) $(1)/etc/nikki/ucode/mcp
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/mcp/common.uc $(1)/etc/nikki/ucode/mcp/common.uc
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/mcp/schema.uc $(1)/etc/nikki/ucode/mcp/schema.uc
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/mcp/redact.uc $(1)/etc/nikki/ucode/mcp/redact.uc
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/mcp/journal.uc $(1)/etc/nikki/ucode/mcp/journal.uc
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/mcp/tools.uc $(1)/etc/nikki/ucode/mcp/tools.uc
-	$(INSTALL_BIN) $(CURDIR)/files/ucode/mcp/server.uc $(1)/etc/nikki/ucode/mcp/server.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/mcp/common.uc $(1)/etc/nikki/ucode/mcp/common.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/mcp/schema.uc $(1)/etc/nikki/ucode/mcp/schema.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/mcp/redact.uc $(1)/etc/nikki/ucode/mcp/redact.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/mcp/journal.uc $(1)/etc/nikki/ucode/mcp/journal.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/mcp/tools.uc $(1)/etc/nikki/ucode/mcp/tools.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/mcp/server.uc $(1)/etc/nikki/ucode/mcp/server.uc
 
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(CURDIR)/files/nikki-mcp $(1)/usr/bin/nikki-mcp
@@ -54,12 +54,13 @@ define Package/nikki/install
 	$(INSTALL_DIR) $(1)/www/cgi-bin
 	$(LN) /usr/bin/nikki-mcp $(1)/www/cgi-bin/nikki-mcp
 
-	$(INSTALL_BIN) $(CURDIR)/files/scripts/include.sh $(1)/etc/nikki/scripts/include.sh
+	$(INSTALL_DATA) $(CURDIR)/files/scripts/include.sh $(1)/etc/nikki/scripts/include.sh
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/firewall_include.sh $(1)/etc/nikki/scripts/firewall_include.sh
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/debug.sh $(1)/etc/nikki/scripts/debug.sh
+	$(INSTALL_BIN) $(CURDIR)/files/scripts/watchdog.sh $(1)/etc/nikki/scripts/watchdog.sh
 
-	$(INSTALL_BIN) $(CURDIR)/files/nftables/geoip_cn.nft $(1)/etc/nikki/nftables/geoip_cn.nft
-	$(INSTALL_BIN) $(CURDIR)/files/nftables/geoip6_cn.nft $(1)/etc/nikki/nftables/geoip6_cn.nft
+	$(INSTALL_DATA) $(CURDIR)/files/nftables/geoip_cn.nft $(1)/etc/nikki/nftables/geoip_cn.nft
+	$(INSTALL_DATA) $(CURDIR)/files/nftables/geoip6_cn.nft $(1)/etc/nikki/nftables/geoip6_cn.nft
 
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) $(CURDIR)/files/nikki.conf $(1)/etc/config/nikki
