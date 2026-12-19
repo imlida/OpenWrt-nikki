@@ -47,6 +47,12 @@ const callNikkiProfile = rpc.declare({
     expect: { '': {} }
 });
 
+const callNikkiDashboard = rpc.declare({
+    object: 'luci.nikki',
+    method: 'dashboard',
+    expect: { '': {} }
+});
+
 const callNikkiUpdateSubscription = rpc.declare({
     object: 'luci.nikki',
     method: 'update_subscription',
@@ -251,6 +257,8 @@ return baseclass.extend({
     },
 
     openDashboard: async function () {
+        // without a dashboard of its own, the core gets the one that the package ships
+        await L.resolveDefault(callNikkiDashboard(), null);
         const profile = await callNikkiProfile({
             'external-ui-name': null,
             'external-controller': null,

@@ -38,6 +38,8 @@ FACTS_YQ='{
 	"api_tls_listen": .external-controller-tls,
 	"api_secret": .secret,
 	"ui_name": .external-ui-name,
+	"ui_path": .external-ui,
+	"ui_url": .external-ui-url,
 	"proxy_groups": [.proxy-groups[] | .name | select(. != null)],
 	"geodata": {
 		"dat": .geodata-mode,
@@ -445,6 +447,8 @@ start_service() {
 		start_abort
 		return
 	fi
+	# the dashboard of the package, unless the core has one or is to download another one
+	link_dashboard "default"
 	# start core
 	log "Core" "Start."
 	procd_open_instance nikki

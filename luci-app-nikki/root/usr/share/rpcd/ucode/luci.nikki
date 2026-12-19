@@ -175,6 +175,13 @@ const methods = {
 			return { groups: type(groups) == 'array' ? groups : [] };
 		}
 	},
+	// Called before the dashboard is opened: when the core has none, e.g. because it could not
+	// download one, the dashboard that the package ships is put in its place.
+	dashboard: {
+		call: function() {
+			return { success: system('/bin/sh /etc/nikki/scripts/dashboard.sh > /dev/null 2>&1 < /dev/null') == 0 };
+		}
+	},
 	update_subscription: {
 		args: { section_id: 'section_id' },
 		call: function(req) {

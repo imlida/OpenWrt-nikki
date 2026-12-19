@@ -24,7 +24,7 @@
             "uci": [ "nikki" ],
             "ubus": {
                 "rc": [ "init" ],
-                "luci.nikki": [ "profile", "update_subscription", "update_subscriptions", "api", "save_file", "debug" ]
+                "luci.nikki": [ "profile", "dashboard", "update_subscription", "update_subscriptions", "api", "save_file", "debug" ]
             },
             "file": {
                 "/etc/nikki/profiles/*.yaml": ["write"],
