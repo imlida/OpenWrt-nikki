@@ -1423,6 +1423,9 @@ function api_endpoint(path) {
 	return length(endpoint) > 1 ? rtrim(endpoint, '/') : endpoint;
 }
 
+// what PATCH /configs may change on the running core
+const PATCHABLE_CONFIGS = [ 'mode', 'log-level', 'ipv6', 'sniffing', 'tcp-concurrent', 'find-process-mode', 'unified-delay' ];
+
 function tool_mihomo_api(args, ctx) {
 	const method = uc(args.method);
 	if (ctx.read_only && method != 'GET') {
@@ -1444,6 +1447,17 @@ function tool_mihomo_api(args, ctx) {
 	}
 	if (endpoint == '/restart') {
 		die('This endpoint restarts the core behind the back of the service; use service_control(action="restart") instead.');
+	}
+	if (endpoint == '/configs' && method == 'PUT') {
+		die('PUT /configs loads another profile into the core behind the back of the service, which no longer matches the transparent proxy then: change the configuration with set_options or edit_file and use service_control(action="reload") instead.');
+	}
+	if (endpoint == '/configs' && method == 'PATCH') {
+		// the ports, the listeners and the TUN device have to stay what the transparent proxy and
+		// the firewall were set up for
+		const others = filter(keys(args.body ?? {}), (key) => index(PATCHABLE_CONFIGS, key) < 0);
+		if (length(others)) {
+			die(`PATCH /configs may only change ${join(', ', PATCHABLE_CONFIGS)} of the running core, not ${join(', ', others)}: change the configuration with set_options and use service_control(action="reload") instead.`);
+		}
 	}
 	const result = api(method, args.path, args.query, args.body, 30);
 	let body = ctx.secrets ? result.data : redact_json(result.data, false);

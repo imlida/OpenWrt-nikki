@@ -3,13 +3,14 @@
 import { stdin, stdout } from 'fs';
 import { cursor } from 'uci';
 import { begin_call, package_versions } from '/etc/nikki/ucode/mcp/common.uc';
-import { journal_rollback } from '/etc/nikki/ucode/mcp/journal.uc';
+import { journal_rollback, journal_boot_rollback } from '/etc/nikki/ucode/mcp/journal.uc';
 import { instructions, list_tools, find_tool, check_arguments, reminder } from '/etc/nikki/ucode/mcp/tools.uc';
 
 // newest first
 const PROTOCOL_VERSIONS = [ '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05' ];
 
-const BODY_LIMIT = 16 * 1024 * 1024;
+// the largest request writes a profile; the router has little memory
+const BODY_LIMIT = 8 * 1024 * 1024;
 
 function rpc_result(id, result) {
 	return { jsonrpc: '2.0', id: id, result: result };
@@ -147,6 +148,12 @@ export function rollback(id, reason) {
 	journal_rollback(id, reason);
 };
 
+// Undo the changes that were not confirmed before the router restarted: `nikki-mcp --boot-rollback`,
+// started by the init script at boot.
+export function boot_rollback() {
+	journal_boot_rollback();
+};
+
 // stdio transport: one JSON-RPC message per line, e.g. `ssh root@openwrt /usr/bin/nikki-mcp`
 export function serve_stdio(options) {
 	const config = settings();
@@ -220,15 +227,23 @@ function origin_allowed() {
 	return m != null && lc(m[1]) == lc(getenv('HTTP_HOST') ?? '');
 }
 
+// The body as announced by Content-Length; null when it is too large, which is known before
+// reading it in most cases.
 function read_body() {
-	let body = '';
+	const announced = getenv('CONTENT_LENGTH');
+	if (announced != null && announced != '' && (!match(announced, /^[0-9]+$/) || int(announced) > BODY_LIMIT)) {
+		return null;
+	}
+	const chunks = [];
+	let size = 0;
 	for (let chunk = stdin.read(65536); chunk != null && chunk != ''; chunk = stdin.read(65536)) {
-		body += chunk;
-		if (length(body) > BODY_LIMIT) {
+		size += length(chunk);
+		if (size > BODY_LIMIT) {
 			return null;
 		}
+		push(chunks, chunk);
 	}
-	return body;
+	return join('', chunks);
 }
 
 export function serve_cgi() {

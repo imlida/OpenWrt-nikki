@@ -5,7 +5,7 @@
 import * as fs from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
-import { shellquote } from '/etc/nikki/ucode/include.uc';
+import { shellquote, package_version, core_version as installed_core_version } from '/etc/nikki/ucode/include.uc';
 
 export const CONFIG = 'nikki';
 
@@ -23,6 +23,8 @@ export const LOG_PATHS = { app: `${LOG_DIR}/app.log`, core: `${LOG_DIR}/core.log
 
 export const TEMP_DIR = '/var/run/nikki';
 export const HIJACKED_FLAG_PATH = `${TEMP_DIR}/hijacked.flag`;
+// what the service found out about the profile in use, see nikki.init
+export const FACTS_PATH = `${TEMP_DIR}/facts.json`;
 
 export const INIT_SCRIPT = '/etc/init.d/nikki';
 
@@ -389,40 +391,16 @@ export function settled_state(expected) {
 export function package_versions() {
 	const versions = {};
 	for (let name in [ 'nikki', 'luci-app-nikki' ]) {
-		const control = fs.readfile(`/usr/lib/opkg/info/${name}.control`);
-		for (let line in split(control ?? '', '\n')) {
-			if (substr(line, 0, 8) == 'Version:') {
-				versions[name] = trim(substr(line, 8));
-			}
-		}
-	}
-	if (length(keys(versions)) < 2) {
-		const installed = fs.readfile('/lib/apk/db/installed');
-		for (let entry in split(installed ?? '', '\n\n')) {
-			let name = null;
-			let version = null;
-			for (let line in split(entry, '\n')) {
-				if (substr(line, 0, 2) == 'P:') {
-					name = substr(line, 2);
-				} else if (substr(line, 0, 2) == 'V:') {
-					version = substr(line, 2);
-				}
-			}
-			if ((name == 'nikki' || name == 'luci-app-nikki') && version) {
-				versions[name] = version;
-			}
+		const version = package_version(name);
+		if (version != null) {
+			versions[name] = version;
 		}
 	}
 	return versions;
 };
 
 export function core_version() {
-	const result = run('/usr/bin/mihomo -v');
-	if (result.code != 0) {
-		return null;
-	}
-	const words = split(split(result.output, '\n')[0], ' ');
-	return words[2];
+	return installed_core_version();
 };
 
 // mihomo API
@@ -454,22 +432,37 @@ function query_string(query) {
 // the API settings of the running profile, read again only when the profile was replaced
 let api_cache = null;
 
+function api_settings() {
+	// the service writes them for the profile in use on every start
+	let facts = null;
+	try {
+		facts = json(fs.readfile(FACTS_PATH));
+	} catch (e) {
+		facts = null;
+	}
+	if (type(facts) == 'object') {
+		return { listen: facts.api_listen, tls: facts.api_tls_listen, secret: facts.api_secret };
+	}
+	// a core that an older version of the service started
+	const result = run(`yq -M -o json '{"listen": .external-controller, "tls": .external-controller-tls, "secret": .secret}' ${shellquote(RUN_PROFILE_PATH)}`);
+	try {
+		return json(result.output);
+	} catch (e) {
+		die(`Cannot read the API settings from the running profile: ${trim(result.output)}`);
+	}
+}
+
 function api_target() {
 	const stat = fs.stat(RUN_PROFILE_PATH);
 	if (stat?.type != 'file') {
 		die('The core has not been started yet: there is no running profile. Start the service first.');
 	}
-	const stamp = `${stat.ino}:${stat.size}:${stat.mtime}:${stat.ctime}`;
+	const facts = fs.stat(FACTS_PATH);
+	const stamp = `${stat.inode}:${stat.size}:${stat.mtime}:${stat.ctime}:${facts?.inode}:${facts?.mtime}`;
 	if (api_cache?.stamp == stamp) {
 		return api_cache.target;
 	}
-	const result = run(`yq -M -o json '{"listen": .external-controller, "tls": .external-controller-tls, "secret": .secret}' ${shellquote(RUN_PROFILE_PATH)}`);
-	let settings;
-	try {
-		settings = json(result.output);
-	} catch (e) {
-		die(`Cannot read the API settings from the running profile: ${trim(result.output)}`);
-	}
+	const settings = api_settings();
 	const listen = settings.tls ?? settings.listen;
 	if (listen == null || listen == '') {
 		die('The core API is disabled: set mixin.api_listen (for example "[::]:9090") and reload the service.');
@@ -492,6 +485,21 @@ function api_target() {
 	return target;
 }
 
+// The secret goes to curl in a file of its own: every user of the router can read the command
+// line of a process. Returns the path of the file, which the caller removes.
+function curl_config(secret) {
+	if (match(secret, /[\r\n]/)) {
+		die('The API secret of the running profile contains a line break.');
+	}
+	const path = `${state_dir()}/curl.${fs.readlink('/proc/self')}`;
+	const header = replace(replace(`Authorization: Bearer ${secret}`, /\\/g, '\\\\'), /"/g, '\\"');
+	if (fs.writefile(path, `header = "${header}"\n`) == null || !fs.chmod(path, 0600)) {
+		fs.unlink(path);
+		die(`Cannot pass the API secret to curl: ${fs.error()}`);
+	}
+	return path;
+}
+
 export function api(method, path, query, body, timeout) {
 	const target = api_target();
 	let url = target.base + path;
@@ -503,14 +511,18 @@ export function api(method, path, query, body, timeout) {
 	}
 	// -g: brackets and braces in the URL are not patterns
 	let command = `curl -g -s -S -k --connect-timeout 5 --max-time ${timeout ?? 15} -X ${shellquote(method)}`;
-	if (target.secret != '') {
-		command += ` -H ${shellquote(`Authorization: Bearer ${target.secret}`)}`;
+	const config = target.secret != '' ? curl_config(target.secret) : null;
+	if (config != null) {
+		command += ` -K ${shellquote(config)}`;
 	}
 	if (body != null) {
 		command += ` -H 'Content-Type: application/json' --data-raw ${shellquote(type(body) == 'string' ? body : sprintf('%J', body))}`;
 	}
 	command += ` -w '\\n%{http_code}' ${shellquote(url)}`;
 	const result = run(command);
+	if (config != null) {
+		fs.unlink(config);
+	}
 	const newline = rindex(result.output, '\n');
 	const status = int(substr(result.output, newline + 1));
 	const text = newline >= 0 ? substr(result.output, 0, newline) : '';

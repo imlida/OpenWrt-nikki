@@ -6,7 +6,7 @@
 // - stdio: run it directly, e.g. `ssh root@openwrt /usr/bin/nikki-mcp`
 // - HTTP: served by uhttpd as /cgi-bin/nikki-mcp when enabled in LuCI
 
-import { serve_stdio, serve_cgi, rollback } from '/etc/nikki/ucode/mcp/server.uc';
+import { serve_stdio, serve_cgi, rollback, boot_rollback } from '/etc/nikki/ucode/mcp/server.uc';
 
 // the web server comes first: a request must never reach the branches below
 if (getenv('GATEWAY_INTERFACE')) {
@@ -14,6 +14,9 @@ if (getenv('GATEWAY_INTERFACE')) {
 } else if (ARGV[0] == '--rollback' && match(ARGV[1] ?? '', /^[0-9a-f]+$/)) {
 	// started by the server itself to undo unconfirmed changes
 	rollback(ARGV[1], ARGV[2] == 'timeout' ? 'timeout' : 'requested');
+} else if (ARGV[0] == '--boot-rollback') {
+	// started by the init script at boot, before the service
+	boot_rollback();
 } else if (index(ARGV, '-h') >= 0 || index(ARGV, '--help') >= 0) {
 	warn(
 		'Usage: nikki-mcp [--read-only]\n',

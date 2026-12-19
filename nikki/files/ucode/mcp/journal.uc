@@ -7,7 +7,10 @@
 // confirm_changes arrives in time, a watchdog restores the saved state. A change that cuts the
 // connection between the assistant and the router could not be repaired otherwise.
 //
-// Everything lives in STATE_DIR, which is in RAM: a reboot keeps the changes.
+// Everything lives in STATE_DIR, which is in RAM. While the countdown runs, the journal is kept
+// on the flash as well (PERSIST_DIR): a router that restarts before the changes were confirmed,
+// for example because the user power-cycled it after a change cut the connection, boots with the
+// configuration from before them (journal_boot_rollback, called by the init script at boot).
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
@@ -24,6 +27,7 @@ const CONFIG_PATH = `/etc/config/${CONFIG}`;
 const JOURNAL_DIR = `${STATE_DIR}/journal`;
 const REPLACED_DIR = `${STATE_DIR}/replaced`;
 const LAST_ROLLBACK_PATH = `${STATE_DIR}/last_rollback.json`;
+const PERSIST_DIR = '/etc/nikki/.mcp-rollback';
 
 const DEFAULT_TIMEOUT = 180;
 const MIN_TIMEOUT = 30;
@@ -57,9 +61,50 @@ function load() {
 	}
 }
 
+// the uptime at which the changes are rolled back, or null when no countdown runs
+function deadline() {
+	const text = trim(fs.readfile(jpath('deadline')) ?? '');
+	return match(text, /^[0-9]+$/) ? int(text) : null;
+}
+
+// Copy the journal to the flash while the countdown runs. The saved copies of the configuration
+// and of the files never change, so only the new ones are written; the state that names them
+// comes last.
+function persist() {
+	const id = trim(fs.readfile(jpath('id')) ?? '');
+	if (deadline() == null || id == '' || fs.stat(jpath('state.json')) == null) {
+		return;
+	}
+	if (trim(fs.readfile(`${PERSIST_DIR}/id`) ?? '') != id) {
+		run(`rm -rf ${PERSIST_DIR}`);
+	}
+	fs.mkdir(PERSIST_DIR, 0700);
+	fs.mkdir(`${PERSIST_DIR}/files`, 0700);
+	for (let name in [ 'config', 'id' ]) {
+		if (fs.stat(`${PERSIST_DIR}/${name}`) == null && fs.stat(jpath(name)) != null) {
+			copy_file(jpath(name), `${PERSIST_DIR}/${name}`);
+		}
+	}
+	for (let name in (fs.lsdir(jpath('files')) ?? [])) {
+		if (fs.stat(`${PERSIST_DIR}/files/${name}`) == null) {
+			copy_file(jpath(`files/${name}`), `${PERSIST_DIR}/files/${name}`);
+		}
+	}
+	write_atomic(`${PERSIST_DIR}/fingerprint`, fs.readfile(jpath('fingerprint')) ?? '');
+	write_atomic(`${PERSIST_DIR}/state.json`, fs.readfile(jpath('state.json')) ?? '');
+	run('sync');
+}
+
+function unpersist() {
+	if (fs.stat(PERSIST_DIR) != null) {
+		run(`rm -rf ${PERSIST_DIR}`);
+	}
+}
+
 function save(state) {
 	state.updated = uptime();
 	write_atomic(jpath('state.json'), sprintf('%J', state));
+	persist();
 }
 
 function new_id() {
@@ -71,8 +116,8 @@ function new_id() {
 	return length(bytes) == 8 ? hexenc(bytes) : sprintf('%08x%08x', time(), clock(true)[1]);
 }
 
-// The configuration without the options that the service writes itself (subscription info,
-// routing.tun_device): when it differs from the one of the last change, somebody else changed it.
+// The configuration without the options that the service writes itself (subscription info):
+// when it differs from the one of the last change, somebody else changed it.
 function fingerprint() {
 	const uci = cursor();
 	uci.load(CONFIG);
@@ -96,12 +141,6 @@ export function confirm_timeout() {
 	const seconds = (value != null && match(value, /^[0-9]+$/)) ? int(value) : DEFAULT_TIMEOUT;
 	return (seconds > 0 && seconds < MIN_TIMEOUT) ? MIN_TIMEOUT : seconds;
 };
-
-// the uptime at which the changes are rolled back, or null when no countdown runs
-function deadline() {
-	const text = trim(fs.readfile(jpath('deadline')) ?? '');
-	return match(text, /^[0-9]+$/) ? int(text) : null;
-}
 
 // The watchdog is a shell loop, recognized by its command line. The rollback it turns into
 // is not matched: the arguments of a program are not separated by spaces there.
@@ -149,6 +188,7 @@ function drop(state) {
 		stop_watchdog(state.id);
 	}
 	run(`rm -rf ${JOURNAL_DIR}`);
+	unpersist();
 }
 
 function describe(state) {
@@ -279,8 +319,9 @@ export function journal_note(text, effect) {
 	} else if (effect != 'live') {
 		state.waiting = true;
 	}
-	save(state);
+	// first: saving the state copies it to the flash while the countdown runs
 	fs.writefile(jpath('fingerprint'), fingerprint());
+	save(state);
 };
 
 // Forget a change set in which nothing was changed, e.g. after a failed call.
@@ -305,11 +346,13 @@ export function journal_arm(extra) {
 	}
 	write_atomic(jpath('deadline'), sprintf('%d\n', uptime() + seconds + (extra ?? 0)));
 	start_watchdog(state.id);
+	persist();
 	return seconds + (extra ?? 0);
 };
 
 export function journal_disarm() {
 	fs.unlink(jpath('deadline'));
+	unpersist();
 };
 
 // Keep the changes: forget the saved state.
@@ -381,26 +424,29 @@ function keep_replaced(state) {
 	}
 }
 
-// Returns what could not be restored.
-function restore(state) {
+// Restore the saved state from dir: the journal, or its copy on the flash at boot, where the
+// changes staged with uci before the restart are gone anyway. Returns what could not be restored.
+function restore(state, dir, boot) {
 	const failed = [];
-	const config = fs.readfile(jpath('config'));
+	const config = fs.readfile(`${dir}/config`);
 	if (config == null || !replace_file(CONFIG_PATH, config, `/etc/config/.${CONFIG}.mcp-tmp`)) {
 		push(failed, CONFIG_PATH);
 	}
-	const staged = fs.readfile(jpath('staged'));
-	if (staged != null) {
-		fs.mkdir('/tmp/.uci', 0700);
-		fs.writefile(STAGED_PATH, staged);
-	} else {
-		fs.unlink(STAGED_PATH);
+	if (!boot) {
+		const staged = fs.readfile(`${dir}/staged`);
+		if (staged != null) {
+			fs.mkdir('/tmp/.uci', 0700);
+			fs.writefile(STAGED_PATH, staged);
+		} else {
+			fs.unlink(STAGED_PATH);
+		}
 	}
 	for (let file in state.files) {
 		if (!file.existed) {
 			fs.unlink(file.path);
 			continue;
 		}
-		const content = fs.readfile(jpath(file.copy));
+		const content = fs.readfile(`${dir}/${file.copy}`);
 		if (content == null || !replace_file(file.path, content)) {
 			push(failed, file.rel);
 		}
@@ -484,7 +530,7 @@ export function journal_rollback(id, reason) {
 						? `The changes were not confirmed in time: rolling back (${length(current.operations)}).`
 						: `Reverting the unconfirmed changes (${length(current.operations)}).`);
 					keep_replaced(current);
-					failed = restore(current);
+					failed = restore(current, JOURNAL_DIR, false);
 				}
 				drop(current);
 				state = current;
@@ -541,4 +587,56 @@ export function journal_rollback(id, reason) {
 		fs.unlink(job_path('rollback_output'));
 	}
 	write_atomic(LAST_ROLLBACK_PATH, sprintf('%J', record));
+};
+
+// At boot, before the service starts: the changes that were not confirmed before the router
+// restarted are rolled back. The service starts with the restored configuration afterwards.
+export function journal_boot_rollback() {
+	if (fs.stat(PERSIST_DIR) == null) {
+		return;
+	}
+	// in RAM: nothing is there yet at boot, as a rule
+	state_dir();
+	let state = null;
+	try {
+		state = json(fs.readfile(`${PERSIST_DIR}/state.json`));
+	} catch (e) {
+		state = null;
+	}
+	const record = {
+		id: state?.id,
+		time: format_time(time()),
+		reason: 'not confirmed before the router restarted',
+		changes: map(state?.operations ?? [], (x) => x.text)
+	};
+	if (type(state) != 'object' || fs.stat(`${PERSIST_DIR}/config`) == null) {
+		record.skipped = 'the saved state is incomplete';
+	} else if (fs.readfile(`${PERSIST_DIR}/fingerprint`) != fingerprint()) {
+		record.skipped = 'the configuration was changed outside of MCP (in LuCI or with uci) after these changes, so they are kept';
+	} else {
+		keep_replaced(state);
+		const failed = restore(state, PERSIST_DIR, true);
+		if (length(failed)) {
+			record.failed = failed;
+		}
+		if (length(state.selections)) {
+			// the core is not running yet
+			record.selections_not_restored = map(state.selections, (x) => x.group);
+		}
+		record.replaced_state = REPLACED_DIR;
+	}
+	const count = length(record.changes);
+	if (record.skipped != null) {
+		app_log(`Rollback at boot skipped: ${record.skipped}.`);
+	} else {
+		app_log(`Rolled back ${plural(count, 'change')} that ${count == 1 ? 'was' : 'were'} not confirmed before the router restarted.`
+			+ (length(record.failed) ? ` Could not restore: ${join(', ', record.failed)}.` : ''));
+	}
+	write_atomic(LAST_ROLLBACK_PATH, sprintf('%J', record));
+	// where /tmp survives a restart, as in a container, the journal in RAM is still there without its
+	// watchdog: the next change would fail on its passed deadline, and its rollback would follow this one
+	if (state?.id != null && trim(fs.readfile(jpath('id')) ?? '') == state.id) {
+		run(`rm -rf ${JOURNAL_DIR}`);
+	}
+	unpersist();
 };
