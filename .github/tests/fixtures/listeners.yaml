@@ -1,0 +1,19 @@
+# The inbounds as listeners instead of the ports and tun section.
+listeners:
+  - {name: redir-in, type: redir, port: 17891, listen: 0.0.0.0}
+  - {name: tproxy-in, type: tproxy, port: 17892, listen: 0.0.0.0, udp: true}
+  - {name: tun-in, type: tun, device: tunl0, stack: system, auto-route: true, auto-detect-interface: true}
+  - {name: other-tun, type: tun, device: tunl1, stack: gvisor, auto-route: true}
+external-controller: 0.0.0.0:19090
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: fdfe:dcba:9876::1/64
+proxies:
+  - {name: ss1, type: ss, server: 127.0.0.1, port: 8388, cipher: aes-128-gcm, password: pw}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: [ss1, DIRECT]}
+rules:
+  - MATCH,Proxy

@@ -1,0 +1,53 @@
+# Most of what the service changes in a profile. Nothing here needs a download: the core would
+# fetch geodata for geosite/geoip matchers, and the proxies do not exist.
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+external-controller: 127.0.0.1:9090
+secret: profile-secret
+authentication:
+  - "user:pass"
+hosts:
+  example.lan: 192.168.1.2
+tun:
+  enable: true
+  stack: system
+  device: utun0
+  auto-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+dns:
+  enable: true
+  listen: 0.0.0.0:53
+  enhanced-mode: redir-host
+  default-nameserver: [223.5.5.5]
+  nameserver: [https://223.5.5.5/dns-query]
+  proxy-server-nameserver: [223.5.5.5]
+  nameserver-policy:
+    "+.example.cn": 223.5.5.5
+  fake-ip-filter: ["*.lan"]
+sniffer:
+  enable: true
+  force-domain: [+.v2ex.com]
+  skip-domain: [Mijia Cloud]
+  sniff:
+    HTTP: {ports: [80]}
+x-anchors:
+  base: &base {type: ss, cipher: aes-128-gcm, password: pw}
+proxies:
+  - name: ss1   # trailing comment
+    <<: *base
+    server: 127.0.0.1
+    port: 8388
+  - {name: ss2, type: ss, server: 127.0.0.2, port: 8388, cipher: aes-128-gcm, password: pw2}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: [ss1, ss2, DIRECT]}
+  - {name: Auto, type: url-test, proxies: [ss1, ss2], url: "http://www.gstatic.com/generate_204", interval: 600}
+rule-providers:
+  local: {type: file, behavior: domain, path: ./providers/rule/nikki-test.yaml}
+rules:
+  - DOMAIN-SUFFIX,google.com,Proxy
+  - RULE-SET,local,REJECT
+  - MATCH,DIRECT

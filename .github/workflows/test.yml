@@ -1,0 +1,109 @@
+name: test
+
+# Checks of the scripts, and the tests of .github/tests on OpenWrt in containers.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'luci-app-nikki/**'
+      - 'nikki/**'
+      - 'feed.sh'
+      - 'install.sh'
+      - 'uninstall.sh'
+      - '.github/tests/**'
+      - '.github/workflows/test.yml'
+  pull_request:
+    paths:
+      - 'luci-app-nikki/**'
+      - 'nikki/**'
+      - 'feed.sh'
+      - 'install.sh'
+      - 'uninstall.sh'
+      - '.github/tests/**'
+      - '.github/workflows/test.yml'
+
+permissions:
+  contents: read
+
+# a newer commit replaces the tests of an older one, manual runs are left alone
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    # a pull request from a branch of this repository is already tested by its push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v6
+
+      - name: shell
+        run: |
+          status=0
+          scripts=$(git ls-files feed.sh install.sh uninstall.sh nikki/files/nikki.init nikki/files/nikki.hotplug.net \
+            'nikki/files/scripts/*.sh' 'nikki/files/uci-defaults/*.sh' '.github/tests/*.sh')
+          for script in $scripts; do
+            sh -n "$script" || status=1
+          done
+          # shellcheck disable=SC2086
+          shellcheck -S error $scripts || status=1
+          exit "$status"
+
+      - name: javascript
+        run: |
+          status=0
+          for file in $(git ls-files '*.js'); do
+            node --check "$file" || status=1
+          done
+          exit "$status"
+
+      - name: json
+        run: |
+          status=0
+          for file in $(git ls-files '*.json'); do
+            jq empty "$file" || status=1
+          done
+          exit "$status"
+
+      - name: translations
+        run: |
+          if ! command -v msgfmt > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq gettext > /dev/null
+          fi
+          status=0
+          for file in $(git ls-files 'luci-app-nikki/po/*.po'); do
+            msgfmt --check-format -o /dev/null "$file" || status=1
+          done
+          exit "$status"
+
+  openwrt:
+    name: openwrt ${{ matrix.release }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        release:
+          - 24.10.8
+          - 25.12.6
+    steps:
+      - name: checkout
+        uses: actions/checkout@v6
+
+      # The router in the container runs on the kernel of the runner and cannot load modules.
+      - name: kernel modules
+        run: |
+          for module in tun dummy nft_tproxy nft_socket nft_redir nft_chain_nat nft_ct nft_fib_inet; do
+            sudo modprobe "$module" || echo "::warning::cannot load $module"
+          done
+
+      - name: test
+        env:
+          IMAGE: openwrt/rootfs:x86-64-${{ matrix.release }}
+        run: sh .github/tests/docker.sh "$IMAGE"

@@ -1,0 +1,5 @@
+# Nothing but proxies and rules: without the DNS options of the service there is no DNS.
+proxies:
+  - {name: ss1, type: ss, server: 127.0.0.1, port: 8388, cipher: aes-128-gcm, password: pw}
+rules:
+  - MATCH,ss1

@@ -1,0 +1,10 @@
+# mixin comment
+nikki-proxies:
+  - {name: mixin-ss, type: ss, server: 127.0.0.9, port: 1, cipher: aes-128-gcm, password: x}
+nikki-proxy-groups:
+  - {name: MixinGroup, type: select, proxies: [mixin-ss, DIRECT]}
+nikki-rules:
+  - DOMAIN,mixin.example,MixinGroup
+log-level: debug
+dns:
+  ipv6: false
