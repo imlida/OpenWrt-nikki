@@ -230,11 +230,14 @@ return view.extend({
             }
             return true;
         };
-        // the button that generates a token sits right of the text box
+        // the button that generates a token sits right of the text box, beside its control group
+        // rather than in it, so that it does not squeeze the button that reveals the token
         o.renderWidget = function (section_id, option_index, cfgvalue) {
             const node = form.Value.prototype.renderWidget.apply(this, arguments);
             const readonly = (this.readonly != null) ? this.readonly : this.map.readonly;
-            const button = E('button', {
+            node.style.display = 'flex';
+            node.style.gap = '.2em';
+            node.appendChild(E('button', {
                 type: 'button',
                 class: 'cbi-button cbi-button-action',
                 disabled: readonly ? '' : null,
@@ -245,8 +248,7 @@ return view.extend({
                     this.getUIElement(section_id).setValue(token);
                     this.triggerValidation(section_id);
                 }
-            }, _('Generate Token'));
-            (node.querySelector('.control-group') || node).appendChild(button);
+            }, _('Generate Token')));
             return node;
         };
 

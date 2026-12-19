@@ -41,7 +41,7 @@ msgstr "Контроль доступа"
 msgid "Adaptive Replacement Cache (ARC)"
 msgstr "Адаптивный кэш замещения (ARC)"
 
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:254
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:256
 msgid "Add it to the AI client as a streamable HTTP MCP server with the header \"Authorization: Bearer &lt;token&gt;\"."
 msgstr "Добавьте его в ИИ-клиент как MCP-сервер типа Streamable HTTP с заголовком \"Authorization: Bearer &lt;токен&gt;\"."
 
@@ -383,7 +383,7 @@ msgstr "Редактор"
 msgid "Enable"
 msgstr "Включить"
 
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:253
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:255
 msgid "Endpoint"
 msgstr "Адрес"
 
@@ -469,7 +469,7 @@ msgstr "Основные настройки"
 msgid "Generate & Download"
 msgstr "Сформировать и скачать"
 
-#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:248
+#: applications/luci-app-nikki/htdocs/luci-static/resources/view/nikki/app.js:251
 msgid "Generate Token"
 msgstr "Сгенерировать токен"
 
