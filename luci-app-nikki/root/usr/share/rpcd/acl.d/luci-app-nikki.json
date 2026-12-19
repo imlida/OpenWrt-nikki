@@ -5,7 +5,7 @@
             "uci": [ "nikki" ],
             "ubus": {
                 "rc": [ "list" ],
-                "luci.nikki": [ "version", "proxy_groups", "subscription_status", "log_tail", "get_identifiers" ]
+                "luci.nikki": [ "version", "status", "proxy_groups", "subscription_status", "log_tail", "get_identifiers" ]
             },
             "file": {
                 "/etc/nikki/profiles/*.yaml": ["read"],

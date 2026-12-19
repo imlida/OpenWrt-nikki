@@ -10,10 +10,11 @@ function renderStatus(running) {
     return updateStatus(E('input', { id: 'core_status', style: 'border: unset; font-style: italic; font-weight: bold;', readonly: '' }), running);
 }
 
+// running: null as long as the router was not asked
 function updateStatus(element, running) {
     if (element) {
-        element.style.color = running ? 'green' : 'red';
-        element.value = running ? _('Running') : _('Not Running');
+        element.style.color = (running == null) ? '' : (running ? 'green' : 'red');
+        element.value = (running == null) ? '' : (running ? _('Running') : _('Not Running'));
     }
     return element;
 }
@@ -81,7 +82,6 @@ return view.extend({
         return Promise.all([
             uci.load('nikki'),
             nikki.version(),
-            nikki.status(),
             nikki.listProfiles()
         ]);
     },
@@ -89,8 +89,7 @@ return view.extend({
         const subscriptions = uci.sections('nikki', 'subscription');
         const appVersion = data[1].app ?? '';
         const coreVersion = data[1].core ?? '';
-        const running = data[2];
-        const profiles = data[3];
+        const profiles = data[2];
 
         let m, s, o;
 
@@ -113,13 +112,15 @@ return view.extend({
         };
         o.write = function () { };
 
+        // The page does not wait for the status: the poll fills it in, the first time right away.
+        const status = renderStatus(null);
         o = s.option(form.DummyValue, '_core_status', _('Core Status'));
         o.cfgvalue = function () {
-            return renderStatus(running);
+            return status;
         };
         poll.add(function () {
-            return L.resolveDefault(nikki.status()).then(function (running) {
-                updateStatus(document.getElementById('core_status'), running);
+            return nikki.status().then(function (running) {
+                updateStatus(status, running);
             });
         });
 
