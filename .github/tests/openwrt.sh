@@ -8,15 +8,18 @@
 # run and restored afterwards.
 #
 # usage: openwrt.sh <repository> [suite...]
-#   suites: render life subscription luci mcp (all of them by default)
+#   suites: render life geodata dashboard subscription luci mcp (all of them by default)
 
 REPO=$(cd "${1:?usage: openwrt.sh <repository> [suite...]}" && pwd) || exit 1
 shift
-SUITES="${*:-render life subscription luci mcp}"
+SUITES="${*:-render life geodata dashboard subscription luci mcp}"
 TESTS="$REPO/.github/tests"
 FIXTURES="$TESTS/fixtures"
 WORK=/tmp/nikki-test
 TOKEN=nikki-test-token-0123456789
+# what the tests serve to the service themselves: geodata, and a dashboard to update to
+SERVED=/www/nikki-test
+SERVED_URL=http://127.0.0.1/nikki-test
 
 PASS=0
 FAIL=0
@@ -173,7 +176,8 @@ deploy() {
 	cp "$files"/ucode/mcp/*.uc /etc/nikki/ucode/mcp/
 	cp "$files"/nftables/*.nft /etc/nikki/nftables/
 	chmod 755 /etc/init.d/nikki /etc/hotplug.d/net/99-nikki /usr/bin/nikki-mcp \
-		/etc/nikki/scripts/firewall_include.sh /etc/nikki/scripts/debug.sh /etc/nikki/scripts/watchdog.sh
+		/etc/nikki/scripts/firewall_include.sh /etc/nikki/scripts/debug.sh /etc/nikki/scripts/watchdog.sh \
+		/etc/nikki/scripts/dashboard.sh
 	chmod 644 /etc/nikki/scripts/include.sh /etc/nikki/ucode/*.u* /etc/nikki/ucode/mcp/*.uc
 	if [ -d /www/cgi-bin ]; then
 		ln -sf /usr/bin/nikki-mcp /www/cgi-bin/nikki-mcp
@@ -208,6 +212,7 @@ setup() {
 	cp "$FIXTURES/profile.yaml" /etc/nikki/profiles/nikki-test.yaml
 	cp "$FIXTURES/listeners.yaml" /etc/nikki/profiles/nikki-test-listeners.yaml
 	cp "$FIXTURES/minimal.yaml" /etc/nikki/profiles/nikki-test-minimal.yaml
+	cp "$FIXTURES/geodata.yaml" /etc/nikki/profiles/nikki-test-geodata.yaml
 	cp "$FIXTURES/rule-provider.yaml" /etc/nikki/run/providers/rule/nikki-test.yaml
 	# a container cannot put the core into the cgroup that keeps its own traffic out of the proxy
 	uci -q batch > /dev/null <<- EOF
@@ -226,8 +231,10 @@ setup() {
 teardown() {
 	/etc/init.d/nikki stop > /dev/null 2>&1
 	rm -f /etc/nikki/profiles/nikki-test*.yaml /etc/nikki/run/providers/rule/nikki-test.yaml \
-		/etc/nikki/subscriptions/nikkitest.yaml /www/cgi-bin/nikki-test-subscription
-	rm -rf /etc/nikki/.mcp-rollback /var/run/nikki-mcp
+		/etc/nikki/subscriptions/nikkitest.yaml /www/cgi-bin/nikki-test-subscription /www/cgi-bin/nikki-test-slow
+	rm -rf /etc/nikki/.mcp-rollback /var/run/nikki-mcp "${SERVED:?}"
+	restore_geodata
+	restore_dashboard
 	if [ -f "$WORK/original/nikki.conf" ]; then
 		cp "$WORK/original/nikki.conf" /etc/config/nikki
 	fi
@@ -699,6 +706,461 @@ suite_life() {
 	reset_config
 }
 
+# geodata: the databases that the core needs for the profile are there before it runs
+
+# The files in the home directory of the core that it takes for geodata, whatever their case.
+geodata_files() {
+	local path name
+	for path in "$RUN_DIR"/*; do
+		name="${path##*/}"
+		case "$(echo "$name" | tr A-Z a-z)" in
+			country.mmdb | geoip.db | geoip.metadb | asn.mmdb | geoip.dat | geosite.dat)
+				echo "$name"
+			;;
+		esac
+	done
+}
+
+clean_geodata() {
+	local name
+	for name in $(geodata_files); do
+		rm -f "${RUN_DIR:?}/${name:?}"
+	done
+}
+
+# Geodata that is there already is kept aside under names that mean nothing to the core: the tests
+# bring their own. It is renamed in place, so that it is not written to the flash once more.
+keep_geodata() {
+	local name
+	GEODATA_TESTED=1
+	for name in $(geodata_files); do
+		if [ -e "$RUN_DIR/nikki-test-kept.$name" ]; then
+			# kept by a run that did not get to its end: what has the name now is of the tests
+			rm -f "${RUN_DIR:?}/${name:?}"
+		else
+			mv "$RUN_DIR/$name" "$RUN_DIR/nikki-test-kept.$name"
+		fi
+	done
+}
+
+restore_geodata() {
+	local path
+	[ -n "$RUN_DIR" ] || return 0
+	if [ -n "$GEODATA_TESTED" ]; then
+		clean_geodata
+	fi
+	for path in "$RUN_DIR"/nikki-test-kept.*; do
+		if [ -f "$path" ]; then
+			mv -f "$path" "$RUN_DIR/${path##*/nikki-test-kept.}"
+		fi
+	done
+}
+
+# Whether a download left a part of a file behind.
+geodata_parts() {
+	local path
+	for path in "$RUN_DIR"/.geodata.*; do
+		if [ -e "$path" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+# The smallest databases that the core accepts, for the server of the tests.
+serve_geodata() {
+	mkdir -p "$SERVED"
+	# an MMDB: a search tree of one node that leads to no data, and the metadata behind its marker
+	{
+		printf '\000\000\001\000\000\001'
+		head -c 16 /dev/zero
+		printf '\253\315\357MaxMind.com'
+		printf '\345\133binary_format_major_version\241\002\115database_type\104Test'
+		printf '\112ip_version\241\004\112node_count\301\001\113record_size\241\030'
+	} > "$SERVED/geoip.metadb"
+	cp "$SERVED/geoip.metadb" "$SERVED/asn.mmdb"
+	# GeoSite.dat and GeoIP.dat with the one list CN: example.cn, and 1.0.0.0/8
+	printf '\012\024\012\002CN\022\016\010\002\022\012example.cn' > "$SERVED/geosite.dat"
+	printf '\012\016\012\002CN\022\010\012\004\001\000\000\000\020\010' > "$SERVED/geoip.dat"
+	# what a network that wants a login first sends instead of the file
+	echo '<html><body>Sign in to the network</body></html>' > "$SERVED/page.html"
+}
+
+# The profile with the geodata rules, and the server of the tests as the source of every database.
+geodata_config() {
+	reset_config
+	uci -q batch > /dev/null <<- EOF
+		set nikki.config.profile='file:nikki-test-geodata.yaml'
+		set nikki.mixin.geosite_url='$SERVED_URL/geosite.dat'
+		set nikki.mixin.geoip_mmdb_url='$SERVED_URL/geoip.metadb'
+		set nikki.mixin.geoip_dat_url='$SERVED_URL/geoip.dat'
+		set nikki.mixin.geoip_asn_url='$SERVED_URL/asn.mmdb'
+		commit nikki
+	EOF
+}
+
+# geodata_case <description> <databases>: the profile on the standard input, which only lacks its
+# proxy, is checked with no database there. The ones that are there afterwards are what the service
+# found the profile to need, and the core must have asked for no other.
+geodata_case() {
+	local out="$WORK/geodata.case" result got
+	{
+		echo 'proxies: [{name: ss1, type: ss, server: 127.0.0.1, port: 8388, cipher: aes-128-gcm, password: pw}]'
+		cat
+	} > /etc/nikki/profiles/nikki-test-geodata-case.yaml
+	clean_geodata
+	/etc/init.d/nikki check_profile > "$out" 2>&1
+	result=$?
+	got=$(geodata_files | sort | xargs)
+	check "$1" "[ $result = 0 ] && [ \"$got\" = \"$2\" ] && ! grep -q -i 'start download' $out" "echo \"exit code $result, databases: $got\"; cat $out"
+}
+
+# geodata_from <URL>: the hosts that the GeoIP database of the profile is downloaded from, in
+# their order, when that is its URL
+geodata_from() {
+	NIKKI_TEST_URL="$1" yq -M -p json -o json '.geodata.url.mmdb = strenv(NIKKI_TEST_URL)' "$WORK/geodata.facts.json" > "$WORK/geodata.from.json"
+	ucode -S "$GEODATA_UC" "$WORK/geodata.from.json" "$RUN_DIR" 2>&1 | sed -n 's/^geoip\.metadb: .* from //p'
+}
+
+suite_geodata() {
+	local out="$WORK/geodata.check" result m started took
+	local mirrors="fastly.jsdelivr.net testingcf.jsdelivr.net gcore.jsdelivr.net cdn.jsdelivr.net"
+	section "geodata: what the profile needs is downloaded before the core reads it"
+	/etc/init.d/nikki stop > /dev/null 2>&1
+	if [ ! -d /www ] || ! pidof uhttpd > /dev/null; then
+		bad "uhttpd serves the databases (it is not running)"
+		return
+	fi
+	keep_geodata
+	serve_geodata
+	geodata_config
+	/etc/init.d/nikki check_profile > "$out" 2>&1
+	check "check_profile passes" "[ $? = 0 ]" "cat $out"
+	check "the GeoIP database of the server is there" "cmp -s \"\$RUN_DIR/geoip.metadb\" $SERVED/geoip.metadb"
+	check "and its GeoSite database" "cmp -s \"\$RUN_DIR/GeoSite.dat\" $SERVED/geosite.dat"
+	check "and its ASN database" "cmp -s \"\$RUN_DIR/ASN.mmdb\" $SERVED/asn.mmdb"
+	check "GeoIP.dat is not needed without geodata-mode" "[ ! -e \"\$RUN_DIR/GeoIP.dat\" ]"
+	check "the databases can be read like the ones that the core downloads" "ls -l \"\$RUN_DIR/geoip.metadb\" | grep -q '^-rw-r--r--'"
+	check "they are there before the core tests the profile" "[ \"\$(grep -n 'is ready' $out | tail -n 1 | cut -d: -f1)\" -lt \"\$(grep -n 'Testing...' $out | cut -d: -f1)\" ]" "cat $out"
+	check "the core finds them and downloads nothing itself" "grep -q 'Test passed.' $out && ! grep -q -i 'start download' $out" "cat $out"
+	check "no part of a download is left" "! geodata_parts"
+	cp "$CHECK_FACTS_PATH" "$WORK/geodata.facts.json"
+	m=$(mtime "$RUN_DIR/geoip.metadb")
+	sleep 1
+	/etc/init.d/nikki check_profile > "$out" 2>&1
+	check "databases that are there are not downloaded again" "[ $? = 0 ] && ! grep -q 'Download ' $out && [ \$(mtime \"\$RUN_DIR/geoip.metadb\") = $m ]" "cat $out"
+
+	section "geodata: a database that was cut off is replaced"
+	head -c 60 "$SERVED/geoip.metadb" > "$RUN_DIR/geoip.metadb"
+	head -c 12 "$SERVED/geosite.dat" > "$RUN_DIR/GeoSite.dat"
+	/etc/init.d/nikki check_profile > "$out" 2>&1
+	check "check_profile passes" "[ $? = 0 ]" "cat $out"
+	check "the damage is reported" "grep -q 'geoip.metadb is damaged' $out && grep -q 'GeoSite.dat is damaged' $out" "cat $out"
+	check "the databases are whole again" "cmp -s \"\$RUN_DIR/geoip.metadb\" $SERVED/geoip.metadb && cmp -s \"\$RUN_DIR/GeoSite.dat\" $SERVED/geosite.dat"
+
+	section "geodata: a start downloads the databases as well"
+	clean_geodata
+	: > "$APP_LOG_PATH"
+	: > "$CORE_LOG_PATH"
+	/etc/init.d/nikki start
+	wait_core
+	check "the core runs" "core_running" "cat \"\$APP_LOG_PATH\""
+	check "the downloads are logged" "log_has 'Download GeoSite.dat from 127.0.0.1.' && log_has 'ASN.mmdb is ready'" "cat \"\$APP_LOG_PATH\""
+	check "the core downloaded nothing itself" "! grep -q -i 'start download' \"\$CORE_LOG_PATH\""
+	/etc/nikki/scripts/debug.sh > "$WORK/geodata.debug" 2>&1
+	check "the debug log tells which databases the profile needs" "grep -q '^geoip.metadb: ok, .* needed by the rule \"GEOIP,CN,DIRECT,no-resolve\", from 127.0.0.1\$' \"$WORK/geodata.debug\"" "grep -A 6 '^## geodata' \"$WORK/geodata.debug\""
+	/etc/init.d/nikki stop
+	rm -f "${RUN_DIR:?}/ASN.mmdb"
+	check "reporting a missing database does not download it" "ucode -S \"\$GEODATA_UC\" \"$WORK/geodata.facts.json\" \"\$RUN_DIR\" | grep -q '^ASN.mmdb: missing, ' && [ ! -e \"\$RUN_DIR/ASN.mmdb\" ]"
+
+	section "geodata: where a database comes from"
+	check "the default source: its mirrors first, then GitHub" "[ \"\$(geodata_from '')\" = '$mirrors github.com' ]" "geodata_from ''"
+	check "the address of the default source is the default source" "[ \"\$(geodata_from https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb)\" = '$mirrors github.com' ]"
+	check "a mirror that was chosen comes first" "[ \"\$(geodata_from https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb)\" = 'cdn.jsdelivr.net fastly.jsdelivr.net testingcf.jsdelivr.net gcore.jsdelivr.net github.com' ]"
+	check "another source is not replaced by a mirror" "[ \"\$(geodata_from https://example.com/geoip.metadb)\" = example.com ] && [ \"\$(geodata_from https://github.com/someone/else/releases/download/latest/geoip.metadb)\" = github.com ]"
+	check "what is no HTTP address is no source" "geodata_from ftp://example.com/geoip.metadb | grep -q 'its URL is not valid' && geodata_from '-o/tmp/nikki-test/option' | grep -q 'its URL is not valid'"
+
+	section "geodata: what makes the core load a database"
+	uci set nikki.config.profile='file:nikki-test-geodata-case.yaml'
+	uci commit nikki
+	geodata_case "the LAN, and domains that only look like geodata, need none" "" <<- 'EOF'
+		rules:
+		  - GEOIP,LAN,DIRECT,no-resolve
+		  - DOMAIN-SUFFIX,geoip.example,DIRECT
+		  - DOMAIN-KEYWORD,geosite,DIRECT
+		  - MATCH,ss1
+	EOF
+	geodata_case "rules inside logic rules" "GeoSite.dat geoip.metadb" <<- 'EOF'
+		rules:
+		  - AND,((NETWORK,TCP),(NOT,((GEOIP,CN)))),DIRECT
+		  - OR,((DOMAIN,a.example),(GEOSITE,cn)),DIRECT
+		  - MATCH,ss1
+	EOF
+	geodata_case "rules of sub-rules" "ASN.mmdb" <<- 'EOF'
+		rules:
+		  - SUB-RULE,(NETWORK,TCP),tcp
+		  - MATCH,ss1
+		sub-rules:
+		  tcp:
+		    - IP-ASN,13335,DIRECT
+		    - MATCH,ss1
+	EOF
+	geodata_case "rules of a rule provider that is part of the profile" "GeoSite.dat" <<- 'EOF'
+		rule-providers:
+		  inline: {type: inline, behavior: classical, payload: ["GEOSITE,cn", "DOMAIN,b.example"]}
+		rules:
+		  - RULE-SET,inline,DIRECT
+		  - MATCH,ss1
+	EOF
+	geodata_case "the fallback filter of the DNS" "GeoSite.dat geoip.metadb" <<- 'EOF'
+		dns:
+		  nameserver: [223.5.5.5]
+		  fallback: [8.8.8.8]
+		  fallback-filter: {geoip: true, geoip-code: CN, geosite: [cn]}
+	EOF
+	geodata_case "which is not used without fallback servers" "" <<- 'EOF'
+		dns:
+		  nameserver: [223.5.5.5]
+		  fallback-filter: {geoip: true, geoip-code: CN, geosite: [cn]}
+	EOF
+	geodata_case "a nameserver policy" "GeoSite.dat" <<- 'EOF'
+		dns:
+		  nameserver: [223.5.5.5]
+		  nameserver-policy: {"geosite:cn": 223.5.5.5, "+.example.org": 223.5.5.5}
+	EOF
+	geodata_case "the fake-ip filter" "GeoSite.dat" <<- 'EOF'
+		dns:
+		  nameserver: [223.5.5.5]
+		  fake-ip-filter: ["geosite:cn", "+.lan"]
+	EOF
+	uci set nikki.mixin.dns_mode='redir-host'
+	uci commit nikki
+	geodata_case "which is not read without fake-ip" "" <<- 'EOF'
+		dns:
+		  nameserver: [223.5.5.5]
+		  fake-ip-filter: ["geosite:cn", "+.lan"]
+	EOF
+	geodata_case "the sniffer" "GeoSite.dat geoip.metadb" <<- 'EOF'
+		sniffer:
+		  force-domain: ["geosite:cn"]
+		  skip-dst-address: ["geoip:cn"]
+	EOF
+	uci set nikki.mixin.geoip_format='dat'
+	uci commit nikki
+	geodata_case "GeoIP.dat instead of the MMDB with geodata-mode" "GeoIP.dat GeoSite.dat" <<- 'EOF'
+		rules:
+		  - GEOIP,CN,DIRECT
+		  - GEOSITE,cn,DIRECT
+		  - MATCH,ss1
+	EOF
+
+	section "geodata: a database that cannot be downloaded fails the check at once"
+	geodata_config
+	clean_geodata
+	uci set nikki.mixin.geosite_url="$SERVED_URL/missing.dat"
+	uci commit nikki
+	started=$(date +%s)
+	/etc/init.d/nikki check_profile > "$out" 2>&1
+	result=$?
+	took=$(($(date +%s) - started))
+	check "check_profile fails" "[ $result = 1 ]" "cat $out"
+	check "within seconds" "[ $took -le 15 ]" "echo \"after $took seconds\""
+	check "with the answer of the server" "grep -q '127.0.0.1 failed: .*404' $out" "cat $out"
+	check "and with what to do about it" "grep -q 'upload the file to /etc/nikki/run/GeoSite.dat' $out" "cat $out"
+	check "the core is not run" "! grep -q 'Testing...' $out"
+	check "nothing is left in the place of the database" "[ ! -e \"\$RUN_DIR/GeoSite.dat\" ] && ! geodata_parts"
+	uci set nikki.mixin.geosite_url="$SERVED_URL/page.html"
+	uci commit nikki
+	/etc/init.d/nikki check_profile > "$out" 2>&1
+	check "what is no database is refused" "[ $? = 1 ] && grep -q 'what it sent is not a GeoSite database' $out && [ ! -e \"\$RUN_DIR/GeoSite.dat\" ] && ! geodata_parts" "cat $out"
+	uci set nikki.mixin.geosite_url="-o$WORK/option"
+	uci commit nikki
+	/etc/init.d/nikki check_profile > "$out" 2>&1
+	check "an address cannot be an option of the download" "[ $? = 1 ] && grep -q 'Its URL is not valid' $out && [ ! -e \"$WORK/option\" ]" "cat $out"
+
+	section "geodata: a slow source is used when no other is faster"
+	if [ ! -d /www/cgi-bin ]; then
+		bad "uhttpd runs the slow server (it has no cgi-bin)"
+	else
+		cp "$FIXTURES/slow.cgi" /www/cgi-bin/nikki-test-slow
+		chmod 755 /www/cgi-bin/nikki-test-slow
+		geodata_config
+		clean_geodata
+		uci set nikki.mixin.geoip_mmdb_url='http://127.0.0.1/cgi-bin/nikki-test-slow'
+		uci commit nikki
+		/etc/init.d/nikki check_profile > "$out" 2>&1
+		check "check_profile passes" "[ $? = 0 ]" "cat $out"
+		check "the source is given up for its speed at first" "grep -q '127.0.0.1 failed: Operation too slow' $out" "cat $out"
+		check "and asked once more, as there is no faster one" "grep -q 'download geoip.metadb from 127.0.0.1 once more' $out && grep -q 'geoip.metadb is ready' $out" "cat $out"
+		check "the database is all of what it sent" "[ \$(wc -c < \"\$RUN_DIR/geoip.metadb\") = $((126 + 12 * 40960)) ]" "ls -l \"\$RUN_DIR\""
+		rm -f /www/cgi-bin/nikki-test-slow
+	fi
+
+	section "geodata: a start without the database gives up, at boot it waits for the network"
+	geodata_config
+	clean_geodata
+	uci set nikki.mixin.geosite_url="$SERVED_URL/missing.dat"
+	uci commit nikki
+	: > "$APP_LOG_PATH"
+	/etc/init.d/nikki start
+	echo " start:"
+	stopped_state
+	check "the reason is logged" "log_has 'GeoSite.dat could not be downloaded.' && log_has 'upload the file to' && log_has 'Exit.'" "cat \"\$APP_LOG_PATH\""
+	: > "$APP_LOG_PATH"
+	/etc/init.d/nikki boot
+	wait_for 20 "log_has 'try again in 10 seconds'"
+	echo " boot:"
+	check "the download is tried again" "log_has 'try again in 10 seconds' && ! core_running" "cat \"\$APP_LOG_PATH\""
+	cp "$SERVED/geosite.dat" "$SERVED/missing.dat"
+	wait_for 40 core_running
+	check "the core starts once the database can be downloaded" "core_running && cmp -s \"\$RUN_DIR/GeoSite.dat\" $SERVED/geosite.dat" "cat \"\$APP_LOG_PATH\""
+	check "a start that got through does not tell what to do" "! log_has 'upload the file to'"
+	/etc/init.d/nikki stop
+	rm -f "${SERVED:?}/missing.dat"
+	clean_geodata
+	reset_config
+}
+
+# dashboard: the dashboard that the package ships, where the core has none
+
+# A dashboard that is there already is kept aside. A router whose package ships none gets one for
+# the tests, with a mark to know it by.
+keep_dashboard() {
+	DASHBOARD_TESTED=1
+	if [ -e "$RUN_DIR/ui" ] || [ -L "$RUN_DIR/ui" ]; then
+		if [ -e "$RUN_DIR/nikki-test-kept-ui" ]; then
+			# kept by a run that did not get to its end
+			rm -rf "${RUN_DIR:?}/ui"
+		else
+			mv "$RUN_DIR/ui" "$RUN_DIR/nikki-test-kept-ui"
+		fi
+	fi
+	if [ ! -f "$DASHBOARD_DIR/index.html" ] || [ -f "$DASHBOARD_DIR/.nikki-test" ]; then
+		mkdir -p "$DASHBOARD_DIR/assets"
+		: > "$DASHBOARD_DIR/.nikki-test"
+		echo '<html><body>the dashboard of the package</body></html>' > "$DASHBOARD_DIR/index.html"
+		echo 'console.log("the dashboard of the package");' > "$DASHBOARD_DIR/assets/index.js"
+	fi
+}
+
+restore_dashboard() {
+	[ -n "$RUN_DIR" ] || return 0
+	if [ -n "$DASHBOARD_TESTED" ]; then
+		rm -rf "${RUN_DIR:?}/ui"
+	fi
+	if [ -f "$DASHBOARD_DIR/.nikki-test" ]; then
+		rm -rf "${DASHBOARD_DIR:?}"
+		rmdir "${DASHBOARD_DIR%/*}" 2> /dev/null
+	fi
+	if [ -e "$RUN_DIR/nikki-test-kept-ui" ]; then
+		rm -rf "${RUN_DIR:?}/ui"
+		mv "$RUN_DIR/nikki-test-kept-ui" "$RUN_DIR/ui"
+	fi
+}
+
+# dashboard_at <external-ui> [external-ui-name]: where the dashboard of a profile with them is
+dashboard_at() {
+	printf '{"ui_path": "%s", "ui_name": "%s"}\n' "$1" "$2" > "$WORK/dashboard.facts.json"
+	(
+		FACTS_PATH="$WORK/dashboard.facts.json"
+		dashboard_path
+	)
+}
+
+# ui_status [path]: the HTTP status of the dashboard that the core serves; the answer is in ui.out
+ui_status() {
+	curl -s -o "$WORK/ui.out" -w '%{http_code}' --max-time 5 "http://127.0.0.1:$(uci -q get nikki.mixin.api_listen | sed 's/.*://')/ui/$1"
+}
+
+suite_dashboard() {
+	local ui path asset m result
+	section "dashboard: the one of the package is used when the core has none"
+	/etc/init.d/nikki stop > /dev/null 2>&1
+	reset_config
+	keep_dashboard
+	ui="$RUN_DIR/ui"
+	cp "$DASHBOARD_DIR/index.html" "$WORK/dashboard.html"
+	# a file that the page loads
+	for path in "$DASHBOARD_DIR"/*/*; do
+		if [ -f "$path" ]; then
+			break
+		fi
+	done
+	asset="${path#"$DASHBOARD_DIR"/}"
+	/etc/init.d/nikki start
+	wait_core
+	check "a start puts it in place, as links" "[ \"\$(readlink $ui/index.html)\" = \"\$DASHBOARD_DIR/index.html\" ] && [ \"\$(readlink $ui/${asset%%/*})\" = \"\$DASHBOARD_DIR/${asset%%/*}\" ]" "ls -la $ui"
+	check "in a directory that can be read like the files" "ls -ld $ui | grep -q '^drwxr-xr-x'" "ls -ld $ui"
+	wait_for 10 "[ \"\$(ui_status)\" = 200 ]"
+	check "the core serves it" "[ \"\$(ui_status)\" = 200 ] && cmp -s \"$WORK/ui.out\" \"\$DASHBOARD_DIR/index.html\""
+	check "with the files that it loads" "[ \"\$(ui_status $asset)\" = 200 ] && cmp -s \"$WORK/ui.out\" \"\$DASHBOARD_DIR/$asset\""
+	m=$(mtime "$ui")
+	sleep 1
+	/etc/init.d/nikki restart
+	wait_core
+	check "links that are in place are not written again" "[ \$(mtime $ui) = $m ]"
+
+	section "dashboard: one that the core downloaded stays"
+	/etc/init.d/nikki stop
+	rm -rf "${ui:?}"
+	mkdir -p "$ui"
+	echo downloaded > "$ui/index.html"
+	/etc/init.d/nikki start
+	wait_core
+	check "a start leaves it alone" "[ ! -L $ui/index.html ] && [ \"\$(cat $ui/index.html)\" = downloaded ] && [ ! -e $ui/${asset%%/*} ]" "ls -la $ui"
+	sh /etc/nikki/scripts/dashboard.sh
+	check "and so does opening it" "[ ! -L $ui/index.html ] && [ \"\$(cat $ui/index.html)\" = downloaded ] && [ ! -e $ui/${asset%%/*} ]" "ls -la $ui"
+
+	section "dashboard: another one is left to the core, until it is opened and not there"
+	/etc/init.d/nikki stop
+	rm -rf "${ui:?}"
+	uci set nikki.mixin.ui_url="$SERVED_URL/no-dashboard.zip"
+	uci commit nikki
+	/etc/init.d/nikki start
+	wait_core
+	wait_for 10 "[ \"\$(ui_status)\" = 404 ]"
+	check "a start does not put the one of the package in its place" "[ ! -e $ui/index.html ]" "ls -la $ui"
+	check "the core has no dashboard when it cannot download its own" "[ \"\$(ui_status)\" = 404 ]"
+	# what "Open Dashboard" asks for before it opens the page
+	if ubus list luci.nikki > /dev/null 2>&1; then
+		result=$(luci_call dashboard)
+		check "opening it puts the one of the package there" "[ \"\$(jr '@.success')\" = true ] && [ -L $ui/index.html ]" "echo \"\$result\"; ls -la $ui"
+	else
+		sh /etc/nikki/scripts/dashboard.sh
+		check "opening it puts the one of the package there" "[ -L $ui/index.html ]" "ls -la $ui"
+	fi
+	check "and the core serves it without a restart" "[ \"\$(ui_status)\" = 200 ] && cmp -s \"$WORK/ui.out\" \"\$DASHBOARD_DIR/index.html\""
+
+	section "dashboard: an update by the core replaces the links, not what they point to"
+	if [ ! -d /www ] || ! pidof uhttpd > /dev/null; then
+		bad "uhttpd serves the update (it is not running)"
+	else
+		mkdir -p "$SERVED" "$WORK/dashboard"
+		echo updated > "$WORK/dashboard/index.html"
+		tar -czf "$SERVED/dashboard.tgz" -C "$WORK/dashboard" index.html
+		uci set nikki.mixin.ui_url="$SERVED_URL/dashboard.tgz"
+		uci commit nikki
+		/etc/init.d/nikki restart
+		wait_core
+		wait_for 10 "[ \"\$(ui_status)\" = 200 ]"
+		check "the core downloads no dashboard while the links are there" "[ -L $ui/index.html ]" "ls -la $ui"
+		curl -s -o "$WORK/ui.out" --max-time 30 -X POST -H "Authorization: Bearer $(uci -q get nikki.mixin.api_secret)" \
+			"http://127.0.0.1:$(uci -q get nikki.mixin.api_listen | sed 's/.*://')/upgrade/ui"
+		check "its update takes their place" "[ ! -L $ui/index.html ] && [ \"\$(cat $ui/index.html)\" = updated ] && [ ! -e $ui/${asset%%/*} ]" "cat \"$WORK/ui.out\"; ls -la $ui"
+		check "the dashboard of the package is as it was" "cmp -s \"\$DASHBOARD_DIR/index.html\" \"$WORK/dashboard.html\" && [ -f \"\$DASHBOARD_DIR/$asset\" ]"
+		rm -f "${SERVED:?}/dashboard.tgz"
+	fi
+	/etc/init.d/nikki stop
+
+	section "dashboard: only in the home directory of the core"
+	check "external-ui" "[ \"\$(dashboard_at ui)\" = \"\$RUN_DIR/ui\" ]"
+	check "with external-ui-name" "[ \"\$(dashboard_at ui zash)\" = \"\$RUN_DIR/ui/zash\" ]"
+	check "as a full path" "[ \"\$(dashboard_at \"\$RUN_DIR/board/\")\" = \"\$RUN_DIR/board\" ]"
+	check "nowhere else" "! dashboard_at /tmp/ui && ! dashboard_at ../ui && ! dashboard_at ui/../../ui && ! dashboard_at ui ../../ui"
+	check "nowhere without external-ui" "! dashboard_at '' zash"
+	reset_config
+}
+
 # subscription: downloads, their info, and what happens when they change
 
 suite_subscription() {
@@ -847,7 +1309,7 @@ allowed() {
 }
 
 suite_luci() {
-	local result
+	local result busy asked
 	section "luci: access control"
 	if ! ubus list luci.nikki > /dev/null 2>&1; then
 		bad "the RPC object luci.nikki exists (luci-app-nikki is not installed)"
@@ -856,17 +1318,32 @@ suite_luci() {
 	/etc/init.d/nikki stop > /dev/null 2>&1
 	reset_config
 	add_users
-	check "read access can read the status" "allowed nikkitest_read luci.nikki subscription_status && allowed nikkitest_read luci.nikki log_tail"
+	check "read access can read the status" "allowed nikkitest_read luci.nikki status && allowed nikkitest_read luci.nikki subscription_status && allowed nikkitest_read luci.nikki log_tail"
 	check "read access cannot save files" "! allowed nikkitest_read luci.nikki save_file"
 	check "read access cannot call the API of the core" "! allowed nikkitest_read luci.nikki api"
 	check "read access cannot see the API secret" "! allowed nikkitest_read luci.nikki profile"
 	check "read access cannot control services" "! allowed nikkitest_read rc init"
+	check "read access cannot put a dashboard in place" "! allowed nikkitest_read luci.nikki dashboard"
 	check "write access can save files and control the service" "allowed nikkitest_write luci.nikki save_file && allowed nikkitest_write rc init"
+	check "write access can open the dashboard" "allowed nikkitest_write luci.nikki dashboard && allowed nikkitest_write luci.nikki profile"
 	remove_users
+	result=$(luci_call status)
+	check "the status of a service that is stopped" "[ \"\$(jr '@.running')\" = false ]" "echo \"\$result\""
 
 	section "luci: what the pages read"
 	/etc/init.d/nikki start
 	wait_core
+	result=$(luci_call status)
+	check "the status of a service that runs" "[ \"\$(jr '@.running')\" = true ]" "echo \"\$result\""
+	# a start, a reload or a check of the profile holds the lock of the init script for as long as
+	# it takes; the init script cannot tell the status meanwhile
+	flock /var/lock/procd_nikki.lock sleep 4 &
+	busy=$!
+	sleep 1
+	asked=$(date +%s)
+	result=$(luci_call status)
+	check "the status does not wait for a service that is busy" "[ \"\$(jr '@.running')\" = true ] && [ \$((\$(date +%s) - $asked)) -le 1 ]" "echo \"\$result\""
+	wait "$busy"
 	result=$(luci_call version)
 	check "versions" "[ -n \"\$(jr '@.core')\" ]"
 	result=$(luci_call profile '{"defaults": {"secret": null, "external-controller": null, "external-ui-name": "x", "proxies": "y"}}')

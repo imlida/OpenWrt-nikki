@@ -14,8 +14,14 @@ extra_command 'clear_logs' 'Trim logs if size exceeds the limit'
 extra_command 'check_profile' 'Generate and test the profile without starting'
 extra_command 'failsafe' 'Remove the transparent proxy if procd gave up restarting the core'
 
+# The strings of a list that may name geodata. They are found in one pass over the list, as a
+# profile can have many thousands of rules.
+GEODATA_YQ='join("\n") | [match("(?i).*(GEOIP|GEOSITE|IP-ASN).*"; "g") | .string]'
+
 # What the service needs to know about a profile, read with one call of yq. The checks are the
-# conditions under which the transparent proxy can work with the profile.
+# conditions under which the transparent proxy can work with the profile. "geodata" is everything
+# that can make the core load a GeoIP, GeoSite or ASN database when it reads the profile: what of
+# it does is decided by geodata.uc.
 FACTS_YQ='{
 	"dns_ok": (has("dns") and (.dns | .enable) and (.dns | has("listen"))),
 	"redirect_ok": (has("redir-port") or (has("listeners") and .listeners | any_c(.name == strenv(NIKKI_REDIR) and .type == "redir"))),
@@ -32,7 +38,24 @@ FACTS_YQ='{
 	"api_tls_listen": .external-controller-tls,
 	"api_secret": .secret,
 	"ui_name": .external-ui-name,
-	"proxy_groups": [.proxy-groups[] | .name | select(. != null)]
+	"ui_path": .external-ui,
+	"ui_url": .external-ui-url,
+	"proxy_groups": [.proxy-groups[] | .name | select(. != null)],
+	"geodata": {
+		"dat": .geodata-mode,
+		"url": .geox-url,
+		"rules": ([.rules[], .sub-rules[][]] | '"$GEODATA_YQ"'),
+		"payloads": ([.rule-providers[] | select(.type == "inline" and .behavior == "classical") | .payload[]] | '"$GEODATA_YQ"'),
+		"fake_ip_filter": ([.dns.fake-ip-filter[]] | '"$GEODATA_YQ"'),
+		"fake_ip_filter_mode": .dns.fake-ip-filter-mode,
+		"fallback": (.dns.fallback | length),
+		"fallback_geoip": .dns.fallback-filter.geoip,
+		"fallback_geoip_code": .dns.fallback-filter.geoip-code,
+		"fallback_geosite": (.dns.fallback-filter.geosite | length),
+		"policies": ([(.dns.nameserver-policy, .dns.proxy-server-nameserver-policy) | select(tag == "!!map") | keys | .[]] | '"$GEODATA_YQ"'),
+		"sniffer_domains": ([.sniffer.force-domain[], .sniffer.skip-domain[]] | '"$GEODATA_YQ"'),
+		"sniffer_addresses": ([.sniffer.skip-src-address[], .sniffer.skip-dst-address[]] | '"$GEODATA_YQ"')
+	}
 }'
 
 # The transparent proxy routes the traffic to the TUN device itself.
@@ -42,6 +65,9 @@ TUN_PATCH='(.auto-route = false | .auto-redirect = false | .auto-detect-interfac
 MERGE_YQ='... comments="" | . as $item ireduce ({}; . * $item ) | .proxies = .nikki-proxies + .proxies | del(.nikki-proxies) | .proxy-groups = .nikki-proxy-groups + .proxy-groups | del(.nikki-proxy-groups) | .rules = .nikki-rules + .rules | del(.nikki-rules) | explode(.)'
 
 ERROR_PATH="$TEMP_DIR/command.err"
+
+# How many seconds a start at boot keeps trying to download the geodata that the profile needs.
+GEODATA_BOOT_WAIT=120
 
 boot_func() {
 	# prepare files
@@ -56,7 +82,8 @@ boot_func() {
 		log "App" "Start after $start_delay seconds."
 		sleep "$start_delay"
 	fi
-	# start
+	# start: at boot it waits for the network when it has something to download, see prepare_geodata
+	NIKKI_BOOT=1
 	start
 }
 
@@ -94,10 +121,59 @@ profile_tested() {
 	[ "$age" -ge 0 ] && [ "$age" -le 600 ] && cmp -s "$1" "$TESTED_PROFILE_PATH"
 }
 
+# The seconds since the router started. Unlike the date, they do not jump when the clock is set.
+uptime_seconds() {
+	local uptime rest
+	read -r uptime rest < /proc/uptime
+	echo "${uptime%%.*}"
+}
+
+# Make sure that the geodata the profile needs is there before the core is run. The core would
+# download what is missing itself, but only from GitHub and for 90 seconds per file: see geodata.uc.
+# Returns 1 when a database is missing or damaged and could not be downloaded.
+prepare_geodata() {
+	local facts; facts="$1"
+	local result; result="$TEMP_DIR/geodata.result"
+	local started; started=$(uptime_seconds)
+	local line outcome advice
+	mkdir -p "$RUN_DIR"
+	while true; do
+		rm -f "$result"
+		ucode -S "$GEODATA_UC" "$facts" "$RUN_DIR" "$result" 2> "$ERROR_PATH" | while IFS= read -r line; do
+			log "Geodata" "$line"
+		done
+		outcome=$(sed -n 1p "$result" 2> /dev/null)
+		advice=$(sed -n 2p "$result" 2> /dev/null)
+		rm -f "$result"
+		case "$outcome" in
+			ok)
+				rm -f "$ERROR_PATH"
+				return 0
+			;;
+			failed)
+				rm -f "$ERROR_PATH"
+			;;
+			*)
+				# the check itself did not work: the core looks after its geodata, as it did before
+				log_error "Geodata"
+				return 0
+			;;
+		esac
+		# at boot the service can be started before the network is up or the clock is set
+		if [ "$NIKKI_BOOT" != 1 ] || [ "$(($(uptime_seconds) - started))" -ge "$GEODATA_BOOT_WAIT" ]; then
+			log "Geodata" "$advice"
+			return 1
+		fi
+		log "Geodata" "The router has just started, its network may not be up yet: try again in 10 seconds."
+		sleep 10
+	done
+}
+
 # Generate the profile: the selected profile file or subscription, with the mixin applied.
 # start: into BUILD_PROFILE_PATH; downloads the subscription when needed, and tests the result
 #        when config.test_profile is enabled.
-# check: into CHECK_PROFILE_PATH; downloads nothing, and always tests the result.
+# check: into CHECK_PROFILE_PATH; does not download the subscription, and always tests the result.
+# Both download the geodata that the profile needs and that is missing, see prepare_geodata.
 # The facts of the profile (see FACTS_YQ) are written next to it.
 # Returns 0 when the profile can be used, 1 when it cannot and 2 when a check is not possible yet.
 prepare_profile() {
@@ -163,7 +239,7 @@ prepare_profile() {
 		log "Profile" "Use subscription: $subscription_section."
 		source="$SUBSCRIPTIONS_DIR/$subscription_section.yaml"
 		if [ "$mode" = "check" ]; then
-			# a check downloads nothing
+			# a check does not change the subscription
 			if [ ! -f "$source" ]; then
 				log "Profile" "Subscription file not found, it will be downloaded on start."
 				return 2
@@ -244,6 +320,10 @@ prepare_profile() {
 			return 1
 		fi
 		log "Profile" "Check passed."
+	fi
+	# geodata: the core needs it to read the profile, in the test as well as when it starts
+	if ! prepare_geodata "$facts"; then
+		return 1
 	fi
 	# test profile
 	if [ "$test_profile" = 1 ] || [ "$mode" = "check" ]; then
@@ -367,6 +447,8 @@ start_service() {
 		start_abort
 		return
 	fi
+	# the dashboard of the package, unless the core has one or is to download another one
+	link_dashboard "default"
 	# start core
 	log "Core" "Start."
 	procd_open_instance nikki
@@ -785,7 +867,9 @@ clear_logs() {
 	fi
 }
 
-# Generate the profile like a start does and test it with the core, without starting, stopping or downloading anything.
+# Generate the profile like a start does and test it with the core, without starting or stopping anything.
+# The subscription is not downloaded; the geodata that the profile needs and that is missing is, as the
+# core cannot read the profile without it.
 # Prints what it did and returns 0 if the profile passed, 1 if it failed and 2 if it cannot be checked yet.
 # A profile that passed is not tested again by the start that follows within some minutes.
 check_profile() {

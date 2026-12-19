@@ -5,11 +5,13 @@
 'require rpc';
 'require request';
 
+// on its own, so that it cannot hold up the calls that would be sent together with it
 const callRCList = rpc.declare({
     object: 'rc',
     method: 'list',
     params: ['name'],
-    expect: { '': {} }
+    expect: { '': {} },
+    nobatch: true
 });
 
 const callRCInit = rpc.declare({
@@ -31,10 +33,23 @@ const callNikkiVersion = rpc.declare({
     expect: { '': {} }
 });
 
+const callNikkiStatus = rpc.declare({
+    object: 'luci.nikki',
+    method: 'status',
+    expect: { '': {} },
+    nobatch: true
+});
+
 const callNikkiProfile = rpc.declare({
     object: 'luci.nikki',
     method: 'profile',
     params: ['defaults'],
+    expect: { '': {} }
+});
+
+const callNikkiDashboard = rpc.declare({
+    object: 'luci.nikki',
+    method: 'dashboard',
     expect: { '': {} }
 });
 
@@ -124,8 +139,18 @@ return baseclass.extend({
     coreLogPath: coreLogPath,
     debugLogPath: debugLogPath,
 
-    status: async function () {
-        return (await callRCList('nikki'))?.nikki?.running;
+    // Whether the core runs: true or false. The router is asked through the app, which answers at
+    // once. The init script does not while the service starts, reloads or checks a profile; it is
+    // only asked by a session that was opened before the app got this call.
+    status: function () {
+        return L.resolveDefault(callNikkiStatus(), {}).then(function (result) {
+            if (typeof result?.running == 'boolean') {
+                return result.running;
+            }
+            return L.resolveDefault(callRCList('nikki'), {}).then(function (services) {
+                return services?.nikki?.running === true;
+            });
+        });
     },
 
     reload: function () {
@@ -232,6 +257,8 @@ return baseclass.extend({
     },
 
     openDashboard: async function () {
+        // without a dashboard of its own, the core gets the one that the package ships
+        await L.resolveDefault(callNikkiDashboard(), null);
         const profile = await callNikkiProfile({
             'external-ui-name': null,
             'external-controller': null,

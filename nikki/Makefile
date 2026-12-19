@@ -1,8 +1,16 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nikki
-PKG_VERSION:=2026.12.12.1
+PKG_VERSION:=2026.12.12.2
 PKG_RELEASE:=1
+
+# The dashboard that the package ships, so that there is one where GitHub cannot be reached: the
+# build of zashboard that brings no fonts along. PKG_HASH is the sha256sum of the file.
+DASHBOARD_VERSION:=3.30.0
+PKG_SOURCE:=zashboard-$(DASHBOARD_VERSION)-dist-no-fonts.zip
+PKG_SOURCE_URL:=https://github.com/Zephyruso/zashboard/releases/download/v$(DASHBOARD_VERSION)
+PKG_SOURCE_URL_FILE:=dist-no-fonts.zip
+PKG_HASH:=ec794e7c4daf4c839ecbc0a1292fdaf7bc7a6e3e4a4ce284db2b32379145c278
 
 PKG_LICENSE:=GPL3.0+
 PKG_MAINTAINER:=Joseph Mory <morytyann@gmail.com>
@@ -40,6 +48,7 @@ define Package/nikki/install
 
 	$(INSTALL_DATA) $(CURDIR)/files/ucode/include.uc $(1)/etc/nikki/ucode/include.uc
 	$(INSTALL_DATA) $(CURDIR)/files/ucode/mixin.uc $(1)/etc/nikki/ucode/mixin.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/geodata.uc $(1)/etc/nikki/ucode/geodata.uc
 	$(INSTALL_DATA) $(CURDIR)/files/ucode/hijack.ut $(1)/etc/nikki/ucode/hijack.ut
 
 	$(INSTALL_DIR) $(1)/etc/nikki/ucode/mcp
@@ -60,6 +69,12 @@ define Package/nikki/install
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/firewall_include.sh $(1)/etc/nikki/scripts/firewall_include.sh
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/debug.sh $(1)/etc/nikki/scripts/debug.sh
 	$(INSTALL_BIN) $(CURDIR)/files/scripts/watchdog.sh $(1)/etc/nikki/scripts/watchdog.sh
+	$(INSTALL_BIN) $(CURDIR)/files/scripts/dashboard.sh $(1)/etc/nikki/scripts/dashboard.sh
+
+	$(INSTALL_DIR) $(1)/usr/share/nikki/ui
+	$(CP) $(PKG_BUILD_DIR)/dashboard/dist/. $(1)/usr/share/nikki/ui/
+	$(INSTALL_DATA) $(CURDIR)/files/dashboard/LICENSE $(1)/usr/share/nikki/ui/LICENSE
+	chmod -R u=rwX,go=rX $(1)/usr/share/nikki/ui
 
 	$(INSTALL_DATA) $(CURDIR)/files/nftables/geoip_cn.nft $(1)/etc/nikki/nftables/geoip_cn.nft
 	$(INSTALL_DATA) $(CURDIR)/files/nftables/geoip6_cn.nft $(1)/etc/nikki/nftables/geoip6_cn.nft
@@ -90,6 +105,12 @@ if [ -z $${IPKG_INSTROOT} ]; then
 		commit firewall
 	EOF
 fi
+endef
+
+# the archive holds the dashboard in the directory "dist"
+define Build/Prepare
+	$(INSTALL_DIR) $(PKG_BUILD_DIR)/dashboard
+	unzip -q -o $(DL_DIR)/$(PKG_SOURCE) -d $(PKG_BUILD_DIR)/dashboard
 endef
 
 define Build/Compile

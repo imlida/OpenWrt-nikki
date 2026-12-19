@@ -1,0 +1,9 @@
+# Rules that make the core load a GeoSite, a GeoIP and an ASN database while it reads the profile.
+# The service has to get them first; the tests serve the smallest ones the core accepts themselves.
+proxies:
+  - {name: ss1, type: ss, server: 127.0.0.1, port: 8388, cipher: aes-128-gcm, password: pw}
+rules:
+  - GEOSITE,cn,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
+  - IP-ASN,13335,DIRECT,no-resolve
+  - MATCH,ss1

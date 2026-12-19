@@ -276,4 +276,9 @@ print(hide_secrets(profile), "\n");
 	done
 } | block "state"
 
+# the geodata that the profile in use makes the core load: its files, and where they come from
+if [ -f "$FACTS_PATH" ]; then
+	ucode -S "$GEODATA_UC" "$FACTS_PATH" "$RUN_DIR" 2>&1 | mask_urls | mask_clients | block "geodata"
+fi
+
 tail -n 100 "$APP_LOG_PATH" 2> /dev/null | mask_urls | mask_clients | block "app log"

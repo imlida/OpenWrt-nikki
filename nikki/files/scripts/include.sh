@@ -41,6 +41,7 @@ SUBSCRIPTION_STATE_DIR="$TEMP_DIR/subscription"
 UCODE_DIR="$HOME_DIR/ucode"
 INCLUDE_UC="$UCODE_DIR/include.uc"
 MIXIN_UC="$UCODE_DIR/mixin.uc"
+GEODATA_UC="$UCODE_DIR/geodata.uc"
 HIJACK_UT="$UCODE_DIR/hijack.ut"
 
 # scripts
@@ -48,6 +49,9 @@ SH_DIR="$HOME_DIR/scripts"
 INCLUDE_SH="$SH_DIR/include.sh"
 FIREWALL_INCLUDE_SH="$SH_DIR/firewall_include.sh"
 WATCHDOG_SH="$SH_DIR/watchdog.sh"
+
+# the dashboard that the package ships: there is one without downloading it from GitHub
+DASHBOARD_DIR="/usr/share/nikki/ui"
 
 # nftables
 NFT_DIR="$HOME_DIR/nftables"
@@ -127,6 +131,94 @@ core_gone() {
 # A value of the profile in use, see FACTS_PATH.
 profile_fact() {
 	[ -f "$FACTS_PATH" ] && jsonfilter -q -i "$FACTS_PATH" -e "@.$1"
+}
+
+# Where the core serves its dashboard from, according to the profile in use: external-ui, and
+# external-ui-name below it. Nothing when the profile has none, or when it is not below the home
+# directory of the core.
+dashboard_path() {
+	local ui_path ui_name
+	eval "$(jsonfilter -q -i "$FACTS_PATH" -e 'ui_path=@.ui_path' -e 'ui_name=@.ui_name' 2> /dev/null)"
+	[ -n "$ui_path" ] || return 1
+	case "/$ui_path/$ui_name/" in
+		*/../*|*/./*)
+			return 1
+		;;
+	esac
+	case "$ui_path" in
+		/*)
+		;;
+		*)
+			ui_path="$RUN_DIR/$ui_path"
+		;;
+	esac
+	case "$ui_path/" in
+		"$RUN_DIR"/*)
+		;;
+		*)
+			return 1
+		;;
+	esac
+	echo "${ui_path%/}${ui_name:+/$ui_name}"
+}
+
+# Put the dashboard of the package where the core serves its dashboard from, when there is none.
+# It is put there as links: the core removes them when it downloads a dashboard, and an update of
+# the package updates what they point to.
+# default: when the profile asks for this dashboard, or for none in particular. Another one is
+#          left to the core, which downloads it when it starts.
+# always:  whichever dashboard the profile asks for.
+link_dashboard() {
+	local mode; mode="$1"
+	[ -f "$DASHBOARD_DIR/index.html" ] || return 1
+	local dir; dir=$(dashboard_path) || return 1
+	local entry
+	local stale; stale=0
+	for entry in "$dir"/* "$dir"/.[!.]*; do
+		if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+			# the pattern itself: nothing matches it
+			continue
+		fi
+		case "$(readlink "$entry" 2> /dev/null)" in
+			"$DASHBOARD_DIR"/*)
+				# a link to a file that an update of the package removed
+				[ -e "$entry" ] || stale=1
+			;;
+			*)
+				# a dashboard that was downloaded stays
+				return 0
+			;;
+		esac
+	done
+	for entry in "$DASHBOARD_DIR"/* "$DASHBOARD_DIR"/.[!.]*; do
+		if [ -e "$entry" ] && [ "$(readlink "$dir/${entry##*/}" 2> /dev/null)" != "$entry" ]; then
+			stale=1
+		fi
+	done
+	# the links are in place: the flash is only written when they change
+	[ "$stale" = 1 ] || return 0
+	if [ "$mode" != "always" ]; then
+		case "$(jsonfilter -q -i "$FACTS_PATH" -e '@.ui_url' 2> /dev/null)" in
+			""|*[Zz]ashboard*)
+			;;
+			*)
+				return 0
+			;;
+		esac
+	fi
+	# readable like the files it links to, whatever the caller allows for its own files
+	(umask 022; mkdir -p "$dir" 2> /dev/null) || return 1
+	for entry in "$dir"/* "$dir"/.[!.]*; do
+		if [ -L "$entry" ]; then
+			rm -f "$entry"
+		fi
+	done
+	for entry in "$DASHBOARD_DIR"/* "$DASHBOARD_DIR"/.[!.]*; do
+		if [ -e "$entry" ]; then
+			ln -s "$entry" "$dir/${entry##*/}" 2> /dev/null
+		fi
+	done
+	return 0
 }
 
 # The rules of fw4 that let the traffic of the TUN device through.

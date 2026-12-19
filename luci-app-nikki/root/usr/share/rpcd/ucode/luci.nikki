@@ -4,6 +4,7 @@
 
 import { access, popen, readfile, writefile, open, stat, unlink, rename, mkdir, chmod, readlink } from 'fs';
 import { cursor } from 'uci';
+import { connect } from 'ubus';
 import { get_users, get_groups, get_cgroups, load_facts, shellquote, package_version, core_version } from '/etc/nikki/ucode/include.uc';
 
 const HOME_DIR = '/etc/nikki';
@@ -139,6 +140,16 @@ const methods = {
 			return { app: package_version('luci-app-nikki') ?? '', core: core_version() ?? '' };
 		}
 	},
+	// Whether procd runs the core. procd is asked itself: the init script would wait for the lock
+	// that a start, a reload or a check of the profile holds until it is through.
+	status: {
+		call: function() {
+			const connection = connect();
+			const service = connection?.call('service', 'list', { name: 'nikki' });
+			connection?.disconnect();
+			return { running: service?.nikki?.instances?.nikki?.running == true };
+		}
+	},
 	profile: {
 		args: { defaults: {} },
 		call: function(req) {
@@ -162,6 +173,13 @@ const methods = {
 		call: function() {
 			const groups = profile_facts().proxy_groups;
 			return { groups: type(groups) == 'array' ? groups : [] };
+		}
+	},
+	// Called before the dashboard is opened: when the core has none, e.g. because it could not
+	// download one, the dashboard that the package ships is put in its place.
+	dashboard: {
+		call: function() {
+			return { success: system('/bin/sh /etc/nikki/scripts/dashboard.sh > /dev/null 2>&1 < /dev/null') == 0 };
 		}
 	},
 	update_subscription: {
