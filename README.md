@@ -19,6 +19,7 @@ Transparent Proxy with Mihomo on OpenWrt.
 - Profile Mixin
 - Profile Editor
 - Scheduled Restart
+- Scheduled Subscription Update
 - MCP Server for AI Assistants
 
 ## Install & Update
@@ -52,6 +53,8 @@ apk add luci-i18n-nikki-zh-cn
 wget -O - https://github.com/nikkinikki-org/OpenWrt-nikki/raw/refs/heads/main/install.sh | ash
 ```
 
+The packages are checked against the signature of the feed before they are installed.
+
 ## Uninstall & Reset
 
 ```shell
@@ -69,7 +72,7 @@ Nikki ships an [MCP](https://modelcontextprotocol.io) server, so AI assistants s
 ### Connect over HTTP
 
 1. Open `Services > Nikki > App Config > MCP Config` in LuCI, check `Enable`, keep or generate a `Token`, then `Save & Apply`.
-2. Add the endpoint shown there to your AI client as a streamable HTTP MCP server with the header `Authorization: Bearer <token>`.
+2. Add the endpoint shown there to your AI client as a streamable HTTP MCP server with the header `Authorization: Bearer <token>`. `Client Config` on the same page has the config ready to copy, and `Test Connection` checks the endpoint and the token.
 
 ```shell
 # Claude Code
@@ -87,6 +90,8 @@ claude mcp add --transport http nikki http://192.168.1.1/cgi-bin/nikki-mcp --hea
   }
 }
 ```
+
+The endpoint is a CGI script of uhttpd. When LuCI is served by nginx, connect over SSH instead.
 
 ### Connect over SSH
 
@@ -128,7 +133,8 @@ Changes are saved to `/etc/config/nikki` at once and applied when the assistant 
 
 - **Checked before applying**: before a reload, restart or start, the profile generated from the configuration is tested with the core. A configuration that fails is not applied and the running service is left alone.
 - **Confirmed or rolled back**: once the assistant has applied its changes, it has to confirm them within the `Confirmation Timeout` (180 seconds by default). Otherwise the configuration, the files, the proxy selections and the service return to the state before its first unconfirmed change, so a change that cuts the connection between the assistant and the router undoes itself. The assistant can also undo its unconfirmed changes at any time.
-- The rollback keeps out of your way: it is skipped when you changed the configuration yourself in the meantime (in LuCI or with `uci`), and changes that were saved but not applied for more than an hour are no longer undone. Its state lives in RAM, so a reboot keeps the changes. Changes made with `mihomo_api` are not covered.
+- **Also after a restart of the router**: while the countdown runs, the state before the changes is kept on the flash as well (`/etc/nikki/.mcp-rollback`). A router that restarts before the changes were confirmed, for example because it was power-cycled after a change cut the connection, boots with the configuration from before them. Only the proxy selections are not restored then.
+- The rollback keeps out of your way: it is skipped when you changed the configuration yourself in the meantime (in LuCI or with `uci`), and changes that were saved but not applied for more than an hour are no longer undone. Changes made with `mihomo_api` are not covered, so it refuses to load another profile into the core or to change its ports, listeners and TUN device.
 - What a rollback replaced is kept in `/var/run/nikki-mcp/replaced` until the next confirmation or reboot.
 
 ### Security
@@ -141,13 +147,17 @@ Changes are saved to `/etc/config/nikki` at once and applied when the assistant 
 
 ## How does it work
 
-1. Mixin and Update profile.
-2. Run mihomo.
-3. Set scheduled restart.
-4. Set ip rule/route
-5. Generate nftables and apply it.
+1. Update the subscription in use if needed, and mix the options of LuCI into the profile.
+2. Test the profile with mihomo when `Test Profile` is enabled. On a reload or restart, a profile that cannot be generated or fails the test is not used: the running core is left as it was.
+3. Run mihomo.
+4. Set the scheduled jobs: restart, subscription update and log clean-up.
+5. Set ip rule/route.
+6. Generate nftables and apply it.
+7. Watch the core: procd restarts a core that crashes, but gives up when it keeps crashing. The transparent proxy is removed then, so that the network keeps working without it.
 
 Note that the steps above may change base on config.
+
+`Scheduled Clear` of the logs keeps the newest half of a log that is larger than the limit. The `Debug Log` only reads: it neither starts nor stops the service, and it masks credentials, subscription addresses and the addresses of LAN clients.
 
 ## Compilation
 
@@ -162,6 +172,14 @@ make package/luci-app-nikki/compile
 ```
 
 The package files will be found under `bin/packages/your_architecture/nikki`.
+
+## Tests
+
+`.github/tests/openwrt.sh` tests the service, the LuCI backend and the MCP server on an OpenWrt router: the profiles and firewall rules that the options give, start, reload, restart and failures, subscriptions, access control and the rollback. It replaces the configuration of Nikki while it runs; afterwards it restores the configuration and starts the service again if it was running. `.github/tests/docker.sh` runs it in a new container, as the `test` workflow does:
+
+```shell
+sh .github/tests/docker.sh openwrt/rootfs:x86-64-24.10.8
+```
 
 ## Dependencies
 
