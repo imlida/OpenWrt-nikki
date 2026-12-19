@@ -49,11 +49,20 @@ jobs:
       arch: ${{ steps.matrix.outputs.arch }}
       branch: ${{ steps.matrix.outputs.branch }}
     steps:
+      - name: checkout
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
       - name: matrix
         id: matrix
         env:
           ARCH: ${{ inputs.arch }}
           BRANCH: ${{ inputs.branch }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           output() {
             local name="$1" item json
@@ -71,7 +80,17 @@ jobs:
             json=$(jq -c -n '$ARGS.positional | unique' --args "${items[@]}")
             echo "$name=$json" | tee -a "$GITHUB_OUTPUT"
           }
-          output arch "$ARCH" "$DEFAULT_ARCH"
+          # Only mihomo is built for each architecture, nikki and luci-app-nikki are
+          # built for all of them. When mihomo did not change, one architecture is
+          # enough. Without the commits to compare, as for a new branch, all are built.
+          default_arch="$DEFAULT_ARCH"
+          if [ "$EVENT" != workflow_dispatch ] \
+            && changed=$(git diff --name-only "$BEFORE...$AFTER" -- 2> /dev/null) \
+            && ! grep -q -E '^(mihomo-(alpha|meta)/|\.github/workflows/auto-build-packages\.yml$)' <<< "$changed"; then
+            default_arch="${DEFAULT_ARCH%% *}"
+            echo "::notice::mihomo did not change, only $default_arch is built"
+          fi
+          output arch "$ARCH" "$default_arch"
           output branch "$BRANCH" "$DEFAULT_BRANCH"
   build:
     name: ${{ matrix.arch }}-${{ matrix.branch }} build

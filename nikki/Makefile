@@ -7,6 +7,8 @@ PKG_RELEASE:=1
 PKG_LICENSE:=GPL3.0+
 PKG_MAINTAINER:=Joseph Mory <morytyann@gmail.com>
 
+PKGARCH:=all
+
 include $(INCLUDE_DIR)/package.mk
 
 define Package/nikki
