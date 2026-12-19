@@ -40,6 +40,7 @@ define Package/nikki/install
 
 	$(INSTALL_DATA) $(CURDIR)/files/ucode/include.uc $(1)/etc/nikki/ucode/include.uc
 	$(INSTALL_DATA) $(CURDIR)/files/ucode/mixin.uc $(1)/etc/nikki/ucode/mixin.uc
+	$(INSTALL_DATA) $(CURDIR)/files/ucode/geodata.uc $(1)/etc/nikki/ucode/geodata.uc
 	$(INSTALL_DATA) $(CURDIR)/files/ucode/hijack.ut $(1)/etc/nikki/ucode/hijack.ut
 
 	$(INSTALL_DIR) $(1)/etc/nikki/ucode/mcp

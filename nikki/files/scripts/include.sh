@@ -41,6 +41,7 @@ SUBSCRIPTION_STATE_DIR="$TEMP_DIR/subscription"
 UCODE_DIR="$HOME_DIR/ucode"
 INCLUDE_UC="$UCODE_DIR/include.uc"
 MIXIN_UC="$UCODE_DIR/mixin.uc"
+GEODATA_UC="$UCODE_DIR/geodata.uc"
 HIJACK_UT="$UCODE_DIR/hijack.ut"
 
 # scripts
